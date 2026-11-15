@@ -278,7 +278,7 @@ Requests are 83 percent of the Cloud Storage bill and 92 percent of the R2 bill.
 
 - Compute outside Google. Reading 16.5 GB a day out of Cloud Storage to another cloud is 6 TB a year of egress, about $670. R2 charges nothing for it. That alone is bigger than the whole R2 bill.
 - Soft delete. Setting the bucket's soft delete retention to zero removes the $50 line on Cloud Storage. R2 has nothing to switch off.
-- A monthly deep run adds about $10 on Cloud Storage and $9 on R2 each time.
+- A monthly 60-day list, like the deep list measured on 29 October, adds about $10 on Cloud Storage and $9 on R2 each time. Deep runs no longer exist: the same reach is now a run with `range.windowInDays` raised.
 - Lifecycle rules. Snapshots and run markers add 40 GB a year if nothing expires them. Both stores have lifecycle rules. A 30-day rule keeps that line near zero.
 - The R2 free tier covers about five days of runs a month, which is why its class A line is 25 percent lower than the raw rate would give.
 

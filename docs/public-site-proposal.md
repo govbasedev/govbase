@@ -49,12 +49,13 @@ half the data is agendas for meetings that have not happened yet.
   the agenda table with item numbers, item titles and links to each
   paper.
 - **Topic counts.** Every paper has a count for each topic it mentions,
-  in three zones: the link title, the heading lines, and the body text.
-  A zone is one part of a paper, counted on its own. A topic that is not
+  in two zones: the link title and the heading lines. Records in
+  `topic/v2/` also hold a body count, which nothing uses now. A zone is
+  one part of a paper, counted on its own. A topic that is not
   in a paper's record has no hit; records counted before 14 November
   2026 list every topic, zeros included.
 - **Council facts.** `sources.yaml` gives each council a display name,
-  an ONS code, a nation (England 317, Scotland 32, Wales 22, Northern
+  a GSS code, a nation (England 317, Scotland 32, Wales 22, Northern
   Ireland 11), a parent council, its website and a licence. Every
   entry says OGL-3.0, the Open Government Licence.
 - **Breadth.** 353 councils and 813 distinct committee names in six
@@ -330,9 +331,11 @@ excerpts differ by topic even then.
 
 ### Addresses and names
 
-- Council slug from the source `id` with `uk-council-` removed:
-  `/councils/leeds/`. Topic slug from the topic `id`:
-  `/councils/leeds/biodiversity/`. Both ids are stable by rule.
+- Council slug from the source's `slug` field, made from the
+  council's official name: `/councils/leeds-city-council/`. Topic slug
+  from the topic `id`: `/councils/leeds-city-council/biodiversity/`.
+  The source `id` is a UUIDv7 that never changes, and pages do not
+  show it.
 - `sources.yaml` gives short names such as "Leeds" and "Adur". Page
   titles need the name people type, such as "Leeds City Council". The
   file has no field for it. That is a question below.
@@ -404,7 +407,9 @@ As of 6 November 2026 the national overview page exists, in a new app
 `apps/site` (Astro on Bun, Chart.js for the charts). It has the stat
 tiles, the table of all 95 topics with a thin bar, the nation heatmap
 for the top 25 topics, ranked bars for mentions per 10,000 words and for
-topic pairs, and the method note. Its data step applies the
+topic pairs, and the method note. The bars for mentions per 10,000
+words are gone now: the site uses only title and heading hits. Its data
+step applies the
 title-or-heading rule with the meeting page excluded, and reads the
 newest snapshots of the list, join and topic stores. The council × topic
 pages, the topic pages and the council pages are not built yet. The
@@ -430,7 +435,7 @@ that are marked.
    transparency-and-accountability, school-attendance, complaints,
    social-value-and-procurement and councillor-conduct. 568 pages
    remain.
-4. **Bigger councils first.** The ONS code in `sources.yaml` gives the
+4. **Bigger councils first.** The GSS code in `sources.yaml` gives the
    council class. Unitary, metropolitan, London borough, county and
    Scottish councils weigh 3, Welsh and Northern Irish 2, English
    districts 1. Population is the real proxy for search demand, and the

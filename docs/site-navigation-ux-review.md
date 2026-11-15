@@ -582,7 +582,7 @@ topic. The size of a names-only index is not measured yet.
 | Topics of a meeting | Yes |
 | Top three topics of a meeting | No. Needs a rank in the data file |
 | Body on a topic | Yes, 4,266 pages |
-| Place | Yes, the nation. A region needs a table from ONS code to region. The first three characters of the code give the type of council, not the region |
+| Place | Yes, the nation. A region needs a table from GSS code to region. The first three characters of the code give the type of council, not the region |
 | Parent body | Yes, `parent_id` in `sources.yaml`. The site does not read it yet |
 | Body type | The field `sourceType` exists in `sources.yaml`. All 382 sources say `council`. The site does not read it yet |
 | The name people type | No. `sources.yaml` says "Leeds", not "Leeds City Council". One of 351 names holds the word "council" |
@@ -691,7 +691,10 @@ Each has a recommendation.
    word.
 5. **A slug field or the source id?** Recommended: the source id
    without `uk-council-` for councils. Decide the pattern for other
-   body types with the first one that is added.
+   body types with the first one that is added. Decided on
+   2026-11-15: each source has a `slug` field, made from its official
+   name, such as `leeds-city-council`. The source id is now a UUIDv7
+   that pages do not show.
 6. **The name people type.** Recommended: add a display name such as
    "Leeds City Council" to `sources.yaml`. Page headings and search by
    name both need it. `public-site-proposal.md` asks the same.

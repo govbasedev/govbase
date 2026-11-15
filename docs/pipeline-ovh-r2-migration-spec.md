@@ -68,9 +68,9 @@ The instance calls this at the end of the chain, with the run's exit status and 
 
 Every tick is safe to repeat. UptimeRobot checks again from other locations when a check fails, so a tick may arrive twice within a minute. The trigger marker and the pipeline's own run guard together make a double start impossible: the Worker will not create a second instance for a day that has a marker, and the pipeline will not run a step twice at once on the same bucket.
 
-### A deep run on request
+### A longer window on request
 
-An object `trigger/v1/next-run.json` with `{"listScope":"deep"}` makes the next run a deep list run, and the Worker deletes the object when it starts that run. This replaces running `runChain.sh` by hand from the Mac. It is optional for the first version.
+The pipeline has one kind of list run, and `listScope` no longer exists (the rule is in the pipeline `AGENTS.md`). An object `trigger/v1/next-run.json` with a `PIPELINE_CONFIG` part such as `{"range":{"windowInDays":730}}` makes the next run list further back, and the Worker deletes the object when it starts that run. This replaces running `runChain.sh` by hand from the Mac. It is optional for the first version.
 
 ## The instance
 
@@ -110,8 +110,10 @@ The instance also carries a systemd timer that powers it off at 8 hours as a las
 
 | Chain | Wall time today on Cloud Run | Wall time on the box |
 | --- | --- | --- |
-| Daily feed chain | 2 h 50 m | about 3 h, plus 3 to 5 minutes of boot and image pull |
-| Deep chain, 60 days | about 22 h | about 23 h; this needs the 8-hour limit raised for that run |
+| Chain with a 7-day window, measured | 2 h 50 m | about 3 h, plus 3 to 5 minutes of boot and image pull |
+| Chain with a 60-day window, measured | about 22 h | about 23 h; this needs the 8-hour limit raised for that run |
+
+These times were measured in October, when the daily window was 7 days. Since 15 November the committed window is 365 days and the item limit is gone, so every chain must be timed again before the 8-hour limit is set.
 
 ## R2
 
@@ -180,7 +182,7 @@ Nothing secret is baked into the image or written into cloud-init. The config fi
 | Workers, UptimeRobot | free tiers |
 | Total | about $52, against about $68 on Google today |
 
-A deep run adds about £4 of instance time. The relay and browser VPS costs do not change.
+A run with a 60-day window, measured on top of a 7-day daily run, added about £4 of instance time. That must be measured again with the 365-day window. The relay and browser VPS costs do not change.
 
 ## Migration plan
 
@@ -241,7 +243,7 @@ Until phase 4, rollback is to point the pipeline config back at Cloud Storage, s
 
 1. Which OVH region: London, or Gravelines in France, which is often cheaper and has more stock? London keeps the box next to the relay, but all council traffic goes through the relay either way.
 2. Does the Worker get its own repository under the workspace, `apps/trigger`, with the workspace conventions, or live inside the pipeline repository under `tools/`?
-3. Should the deep run be a config object as described, or stay a command run from the Mac?
+3. Should the run with a longer window be a config object as described, or stay a command run from the Mac?
 4. How long do run logs stay in R2: 90 days as written, or longer?
 5. Who holds the OVH account and the UptimeRobot account, and who gets the alerts?
 

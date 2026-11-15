@@ -89,6 +89,33 @@ or a file path. Never write `GovBase` or any other spelling.
   `check` target depends on `check-docs`, which fails if any other
   documentation file exists.
 
+## The topic rule
+
+A meeting has a topic when one of its papers has a hit for one of the
+topic's phrases in the paper's link title or in one of its heading
+lines. A hit in the body does not count. The meeting page itself is not
+a paper.
+
+- `hasTitleOrHeadingHit` in `apps/site/src/lib/buildNationalData.ts`
+  is the source of truth for this rule. Every chart and page of the
+  site uses it.
+- The pipeline's topic step is built around it. It counts hits in the
+  `title` and `headings` zones only, and keeps a topic in a record only
+  when it has a hit in one of them.
+- Which lines are headings is decided in three places. The parser SDK
+  marks them when it reads a document: `src/pdf/buildPdfBlocks.ts`,
+  with the pipeline config value `textReading.headingLeastSizeShare`,
+  `src/word/readWordTree.ts`, `src/html/readHtmlTree.ts` and
+  `src/markdown/buildMarkdown.ts`. The topic step then takes a line
+  that `HEADING_MARK` matches and `PAGE_MARK` does not, in
+  `apps/pipeline/src/domain/buildTopicStep/buildTopicStep.ts`. A
+  change to any of these changes what the rule finds.
+- Ask the owner before you change this rule in any app. This covers a
+  change to `hasTitleOrHeadingHit`, to the zones the topic step counts,
+  to which lines count as headings, and to the meeting page exclusion.
+  Say what would change and why, and wait for a yes. Do this even when
+  the task seems to need the change.
+
 ## Adding an app
 
 1. Create its GitHub repository.

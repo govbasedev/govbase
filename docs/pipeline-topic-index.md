@@ -15,7 +15,7 @@ The link from a meeting to its counts exists, but not in the shape the app reads
 
 | Store | Record | Field |
 | --- | --- | --- |
-| list | `list/v3/events/data/<eventId>.json` | the meeting's `sourceId`, `title`, `date` |
+| list | `list/v4/events/data/<eventId>.json` | the meeting's `sourceId`, `title`, `date` |
 | join | `join/v2/events/data/<eventId>.json` | `textKeys`, the texts in the markdown, and `fileKey` |
 | topic | `topic/v2/documents/data/<documentId>.json` | `textKey` and `mentions` by zone |
 
@@ -104,6 +104,6 @@ The store, `src/infrastructure/createIndexStore/`, and the step, `src/domain/bui
 ## What is left
 
 - Commit the change in `apps/pipeline` and deploy the image before `bun run cloud:run` reaches the new step, or the job fails on an unknown step name.
-- A rule for "covered the topic". Today one body mention lists the meeting. If the app needs a stronger rule, such as a heading hit or a least count, it is an `index` config value, not an app rule.
+- A rule for "covered the topic". The topic rule in the workspace `AGENTS.md` decides it: a hit in a paper's link title or in a heading lists the meeting, and a body mention does not. Ask the owner before you change it.
 - A broad topic can grow a large record over time. If that becomes a problem, split the record by year or by council, under the same prefix.
 - The topics app itself, which reads the three objects above.
