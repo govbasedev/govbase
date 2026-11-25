@@ -12,6 +12,7 @@ documents.
 | `apps/browser`         | browser           | TypeScript, on Bun |
 | `apps/relay`           | relay             | nginx config, bash |
 | `apps/site`            | site              | TypeScript, on Bun, with Astro |
+| `apps/mcp`             | mcp               | TypeScript, on Cloudflare Workers |
 
 Each app folder is its own git repository. The workspace repository
 ignores them. The workspace tracks this file, `README.md`, `Makefile`,
@@ -60,15 +61,28 @@ working folder or above it. `make check-agents` fails if one appears.
     asks for a doc, an explanation to keep, or notes on code, write
     a file in `docs/`, and give the user its path.
 11. As an agent, after you change code in an app and its checks pass,
-    start a separate agent to review the change as a staff software
-    engineer, before you tell the user the work is done. Give that
-    agent the diff, the app's `AGENTS.md` and the spec, and not your
-    own conclusions. Ask it for correctness bugs and races, efficiency
-    improvements, behaviour an operator would not expect, breaks of the
-    house rules that lint does not catch, and gaps in the tests. Fix
+    use the `reviewer` agent to review the change, before you tell the
+    user the work is done. Its file is `.claude/agents/reviewer.md` in
+    the workspace, and that file sets its effort and says what it looks
+    for. Give it the diff, the app's `AGENTS.md` and the spec, and not
+    your own conclusions. Fix
     each finding, or say why you did not. In your reply to the user,
     list what the review found, what you fixed and what is left open.
     A change to documents only needs no review.
+12. Never build backwards compatibility when you add a feature or
+    refactor code. Backwards compatibility is code that keeps an old
+    shape, an old path or an old behaviour working beside the new one.
+    Do not add a fallback read of an old folder, a second code path
+    for an old record shape, a migration step inside an app, a
+    deprecated alias, or a flag that turns the old behaviour back on.
+    Change every caller to the new form in the same change, and delete
+    the old code. A change of this kind can cause a regression: a
+    thing that worked before the change and does not work after it,
+    such as stored data in the old shape that the new code cannot
+    read. Before you make the change, tell the user what will stop
+    working, and ask if they are okay to continue. Wait for a yes.
+    When stored data has the old shape, let the owner decide what to
+    do with it.
 
 ## The name
 
@@ -99,15 +113,23 @@ a paper.
 - `hasTitleOrHeadingHit` in `apps/site/src/lib/buildNationalData.ts`
   is the source of truth for this rule. Every chart and page of the
   site uses it.
-- The pipeline's topic step is built around it. It counts hits in the
-  `title` and `headings` zones only, and keeps a topic in a record only
-  when it has a hit in one of them.
-- Which lines are headings is decided in three places. The parser SDK
+- The pipeline's topic step is built around it. It matches phrases in
+  two places only: the link title of each paper in the `links` table,
+  and the heading of each section in the `sections` table. It saves a
+  row of `topic_matches` for each section and topic with a match,
+  with `title_match` and `heading_match` flags. The site reads
+  `MAX(title_match)` and `MAX(heading_match)` for each paper as the
+  `title` and `headings` of its mentions.
+- Which lines are headings is decided in these places. The parser SDK
   marks them when it reads a document: `src/pdf/buildPdfBlocks.ts`,
+  `src/pdf/readHeadingLevels.ts` and `src/pdf/readRunningLines.ts`,
   with the pipeline config value `textReading.headingLeastSizeShare`,
   `src/word/readWordTree.ts`, `src/html/readHtmlTree.ts` and
-  `src/markdown/buildMarkdown.ts`. The topic step then takes a line
-  that `HEADING_MARK` matches and `PAGE_MARK` does not, in
+  `src/markdown/buildMarkdown.ts`. `src/markdown/readMarkdownSections.ts`
+  then cuts the markdown into the sections whose headings the parse
+  step saves. The topic step turns each title and heading into plain
+  words with the SDK's `src/markdown/readPlainText.ts`, and matches
+  the phrases in
   `apps/pipeline/src/domain/buildTopicStep/buildTopicStep.ts`. A
   change to any of these changes what the rule finds.
 - Ask the owner before you change this rule in any app. This covers a

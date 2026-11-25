@@ -61,7 +61,7 @@ A field of council work with no position attached, such as contracts or temporar
 _Avoid_: department, category
 
 **Topic**:
-A broad subject that councils discuss, such as roads or the cost of living, named in `apps/pipeline/config/topics.yaml` with the plain phrases that stand for it. A topic has no position attached. An item can mention any number of topics, and the pipeline counts the mentions.
+A broad subject that councils discuss, such as roads or the cost of living, named in the D1 tables `topics` and `topic_phrases` with the plain phrases that stand for it. A topic has no position attached. An item can mention any number of topics, and the pipeline counts the mentions.
 _Avoid_: tag, category
 
 **Mentions**:
