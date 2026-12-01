@@ -145,13 +145,26 @@ The owner asked for this. The list holds the request as it is on
     for the writer has 24,000 tokens at most. The examples of the
     house style come only from other published articles.
 23. A person edits the chosen article in Linear before the approval.
-    So a published article holds the text of a person. The step
+    So a published article holds the text of a person. A check
     compares the draft with the approved text in three parts: the
     slug, the header and the body. When all three parts are the same,
-    the step refuses the approval.
-24. The step makes the slug of each candidate. It first checks that no
-    other article has that slug. Then it shows the slug in Linear. A
-    person can change the slug, or keep it.
+    the approval is refused.
+24. The step makes the slug of each candidate. It checks if another
+    article has that slug, and it shows the slug in Linear. A person
+    can change the slug, or keep it. The step adds no number to a
+    slug that is taken: an approval with a taken slug is refused.
+25. The webhook receiver refuses an approval at once. It sets the
+    issue in Linear back to the status that it had before the
+    approval. It writes a comment that says that the approval is
+    rejected, and why.
+26. The site shows an article only when its row is `approved` and
+    has a `publish_run_id`. The step saves that value only after the
+    code checks pass. So no build publishes a text before its code
+    checks.
+27. The writer uses two providers. A model of Anthropic makes the
+    fact list, because Anthropic's API ties each fact to the words of
+    the source. The models of ChatGPT write the article. They are
+    OpenAI's models, and the step uses them through OpenAI's API.
 
 ## 2. Summary of the design
 
@@ -187,7 +200,8 @@ Words used in this section:
 - **Webhook**: a message that Linear sends to an address of ours when
   an issue changes.
 - **Receiver**: the small program at that address. It saves each
-  decision of a person in the store.
+  decision of a person in the store. It checks an approval of an
+  article first, and it can set an issue back in Linear.
 
 The step has six parts. Each part can be built and turned on alone,
 in this order:
@@ -197,8 +211,8 @@ in this order:
 | A. Select | Finds the new sections of new papers | The `content` step | To agree the rule for "new" |
 | B. Judge | Sends each section and its state to Jev. Saves the answers. The benchmark turns them into the news value of the section | The `content` step | To agree the questions and the benchmark, and to add a Jev key |
 | C. Section gate | Holds each section until a person approves it. Config can bypass the gate. Then the limits decide | The `content` step makes one Linear issue for each section. A person sets its status in Linear. The receiver saves the decision in the store | To set up Linear, and to read the sections there |
-| D. Write | Starts one or two processes for each section that passed the section gate. Checks each candidate against its source | The `content` step | To agree the house style and the processes, and to add an LLM key |
-| E. Article gate | Holds the candidates of each section until a person approves one of them. Config can bypass the gate | The `content` step makes the Linear issues. A person sets a status in Linear. The receiver saves the decision in the store | To read the candidates in Linear, to choose one and to edit it |
+| D. Write | Starts one or two processes for each section that passed the section gate. One request to Anthropic makes the fact list of the section. Then each process sends two or three requests to OpenAI, and gives one candidate. Checks each candidate against its source | The `content` step | To agree the house style and the processes, and to add an OpenAI API key and an Anthropic API key |
+| E. Article gate | Holds the candidates of each section until a person approves one of them. Config can bypass the gate | The `content` step makes the Linear issues. A person sets a status in Linear. The receiver checks an approval, and saves the decision in the store | To read the candidates in Linear, to choose one and to edit it |
 | F. Publish | Starts a new build and publish of the site | The `content` step, then GitHub Actions in `site` | To choose the host, and to add one GitHub token |
 
 Five choices shape the design:
@@ -247,7 +261,8 @@ sequenceDiagram
     participant D1 as D1 database
     participant R2 as R2 bucket
     participant Jev as Jev
-    participant Llm as Writer LLMs
+    participant Facts as Facts LLM at Anthropic
+    participant Llm as Writer LLMs at OpenAI
     participant Linear as Linear
     participant Receiver as Receiver
     participant Owner as Owner
@@ -271,12 +286,15 @@ sequenceDiagram
         Step->>Step: compare each section with the limits
     end
     loop each section that passed the section gate, up to the cap
+        Step->>Facts: source, with citations on
+        Facts-->>Step: the fact list
+        Step->>R2: save the source and the fact list
         loop each process, one or two
-            Step->>Llm: source, house style and examples
-            Llm-->>Step: facts, then a candidate
+            Step->>Llm: fact list, source, house style and examples
+            Llm-->>Step: a candidate
             Step->>Step: check the candidate against the source
             Step->>Jev: is each sentence supported by the source
-            Step->>R2: save the facts and the candidate
+            Step->>R2: save the candidate
             Step->>D1: save the article row
         end
     end
@@ -284,14 +302,18 @@ sequenceDiagram
         Step->>Linear: make an issue for the story, and a sub-issue for each candidate
         Owner->>Linear: edit the chosen candidate, then set it to Approved
         Linear->>Receiver: webhook
-        Receiver->>D1: save the decision on the row
+        Receiver->>R2: read the draft
+        Receiver->>Receiver: edit check and slug check
+        Receiver->>D1: when both pass, set the row to approved
+        Receiver->>Linear: when one fails, set the issue back to Waiting, with a comment
     else article gate mode is none
         Step->>D1: approve the candidate of process A
     end
     Step->>D1: read the approved articles that no build holds
     opt one article or more
         Step->>Gh: start the publish workflow
-        Gh->>D1: read the data and the approved articles
+        Step->>D1: save its run id on those articles
+        Gh->>D1: read the data, and the approved articles that have a publish run id
         Gh->>R2: read the article files
         Gh->>Gh: build the site, then publish it
     end
@@ -1336,7 +1358,7 @@ CREATE INDEX IF NOT EXISTS articles_status
 | `temporary_section_answers` | One answer of Jev to one question about one submission. | The step | `submission_id`, the submission that the answer is about. `question`, the id of the question in the config. `question_text`, the instructions of that question as the step sent them. `choice`, the option that Jev chose, for a Choice. `score`, the answer as a percentage from 0 to 100, for a Noul and a Score. `confidence`, how sure Jev is, as a percentage from 0 to 100, for a Score and a Choice. A column that the row does not use is NULL. See sections 4.2 and 5.8. |
 | `temporary_section_gates` | One part that the step sent to the section gate. | The step. The receiver changes `status` when a person decides | `submission_id`, the part. `issue_id`, the id of its issue in Linear. `run_id`, the content run that sent it. `status`, see section 10.3. |
 | `temporary_writer_processes` | One process that wrote one time or more, past or present. | The step | `name`, the name of the process in the config. `description`, the line that says what the process is. `model` and `effort`, the values that it wrote with. `run_id`, the content run in which it wrote for the first time. |
-| `articles` | One candidate: the article of one process for one part, or one try that gave no article. | The step. The receiver changes `status`, `note` and `publish_run_id` when a person decides | `files_id`, `position` and `part`, the part it covers, as plain values. `process`, the name of the process that wrote it. `issue_id`, the id of its sub-issue in Linear, empty when it has none. `slug`, its name in a page address. The step makes it with the candidate, and a person can change it in Linear. It is empty for a candidate with no article, and for one that is rejected or expired. `run_id`, the content run that wrote it. `status`, see section 10.4. `note`, the reason for a `failed`, `rejected` or `withdrawn` status, else an empty text. `prompt`, the instructions that the writer got for this candidate: the house style and the writer's instructions, as the step sent them. It can be very long. It does not hold the source, which is in `source.md`. `publish_run_id`, the content run that asked the site to build with this article, empty until then. |
+| `articles` | One candidate: the article of one process for one part, or one try that gave no article. | The step. The receiver changes `status`, `slug`, `note` and `publish_run_id` when a person decides | `files_id`, `position` and `part`, the part it covers, as plain values. `process`, the name of the process that wrote it. `issue_id`, the id of its sub-issue in Linear, empty when it has none. `slug`, its name in a page address, empty until the article is approved. The receiver saves it when the checks of an approval pass. `run_id`, the content run that wrote it. `status`, see section 10.4. `note`, the reason for a `failed`, `rejected` or `withdrawn` status, else an empty text. `prompt`, the instructions that the writer got for this candidate: the house style and the writer's instructions, as the step sent them. It can be very long. It does not hold the source, which is in `source.md`. `publish_run_id`, the content run that asked the site to build with this article, empty until then. The site reads a row only when this value is set. |
 
 Notes on the tables:
 
@@ -1378,12 +1400,12 @@ Notes on the tables:
 - **`issue_id` is the link to Linear.** The step makes the id itself
   and saves it in the row. The receiver finds the row by it. See
   section 10.10.
-- **The slug comes with the candidate.** The step makes it from the
-  headline of the draft. It first checks that no other row holds it.
-  It shows the slug in Linear, where a person can change it. A
-  candidate that is rejected or expired loses its slug, so that the
-  address is free again. A withdrawn article keeps its slug, because
-  its address was public. See section 10.5.
+- **The slug is shown with the candidate, and saved with the
+  approval.** The step makes a slug from the headline of the draft,
+  and shows it as the first line of the issue in Linear. A person can
+  change it. The row gets the slug when the checks of an approval
+  pass. No two rows can hold the same slug, and the step adds no
+  number to a slug that is taken. See section 10.5.
 - **The positions are those of one parse.** A later parse with a new
   SDK can cut the paper at other places. Then a `position` in
   `temporary_section_submissions` no longer names the same text in
@@ -1430,8 +1452,10 @@ Notes on the tables:
   run. The list run does not make them. See section 6.4.
 - **The step saves a row in `runs`**, with the step `content`, as
   each step does. No row of the five tables is tied to it.
-- **The site reads `articles`**, and no other table of the step. The
-  MCP server does not read these tables.
+- **The site reads `articles`**, and no other table of the step. It
+  reads only the rows that are `approved` and have a
+  `publish_run_id`. See section 11.2. The MCP server does not read
+  these tables.
 
 The reader asks only for the rows of papers with a meeting inside the
 meeting window. So a run does not read the whole of a table.
@@ -1446,9 +1470,9 @@ has its own folder inside it:
 | --- | --- |
 | `section_parts/<files_id>/<position>/<part>.md` | The text of one part of a section that the step cut. A section that was not cut has no file here: its text is the section file |
 | `articles/<files_id>/<position>/<part>/source.md` | A copy of the text that every process got as its source |
-| `articles/<files_id>/<position>/<part>/<process>/facts.md` | The list of facts that this process took from the source. Each fact has the exact words of the source under it |
-| `articles/<files_id>/<position>/<part>/<process>/draft.md` | The candidate as the process made it. It is never changed |
-| `articles/<files_id>/<position>/<part>/<process>/article.md` | The article to publish. It is a copy of the draft until a person changes the text in Linear |
+| `articles/<files_id>/<position>/<part>/facts.md` | The fact list of the section, which every process got. Each fact has the exact words of the source under it |
+| `articles/<files_id>/<position>/<part>/<process>/draft.md` | The candidate as the step sent it to Linear: the slug that the step made, as the first line, and then the article of the process. It is never changed |
+| `articles/<files_id>/<position>/<part>/<process>/article.md` | The article to publish, with no slug line. It is the article of the draft until the step saves the text that a person approved |
 
 - **The part files are saved before the rows of the paper.** So a
   row never names a part with no text. The step does not change a part
@@ -1471,7 +1495,8 @@ has its own folder inside it:
   approach 2). This needs the owner's yes. See decision 4.
 - **The edit share counts words.** Linear can write the markdown of a
   description in its own way. A count of changed words does not see
-  such a change of form.
+  such a change of form. The edit share counts the header and the
+  body, and not the slug line.
 
 ### 6.3 What one run does
 
@@ -1480,12 +1505,11 @@ has its own folder inside it:
    tables that is not there.
 2. It reads the stores and finds the due papers, by the rule of
    section 4.1.
-3. **Settle the article gate.** For each candidate that a person
-   approved, it reads the slug and the text from Linear. It runs the
-   edit check, the slug check and the code checks. When all pass, it
-   saves the slug and the text, and closes the other candidates of
-   the story. When one fails, it sets the candidate back to waiting.
-   See section 10.5.
+3. **Settle the article gate.** For each candidate that the receiver
+   set to `approved`, it reads the text from Linear, saves it, and
+   runs the code checks. With no fault, it closes the other
+   candidates of the story. With a fault, it sets the candidate back
+   to waiting. See section 10.5.
 4. **Judge.** For each due paper, newest meeting first: it applies
    the code filter, reads the section files, cuts each large section
    into parts, and sends the requests to Jev. It saves the part files,
@@ -1497,8 +1521,9 @@ has its own folder inside it:
    gets the status `expired`. Then it makes the issues of the new
    batch, and saves their rows. See section 10.3.
 7. **Write.** For each section that is due for the writer, highest
-   news value first and up to the caps: each process runs the requests
-   and the checks of section 9.3. The step makes the slug of each
+   news value first and up to the caps: the step makes the fact list,
+   and then each process runs its requests and the checks of section
+   9.3. The step makes the slug of each
    candidate. It saves the files of the candidate, and then its row.
    Then it makes the issues of the story.
 8. **Publish.** If an article waits for a build, it sends the start
@@ -1708,11 +1733,43 @@ Words used in this section:
   readers have learned to link with text from an LLM.
 - **AI detector**: a program that gives a score for how likely it is
   that an LLM wrote a text.
+- **Process**: one setup of the writer: one model with one effort.
+  One or two processes write for each section. Two processes are an
+  A/B test. See section 9.8.
+- **Candidate**: the article that one process wrote for one section.
+- **Request**: one call to the LLM, with a prompt and a reply.
 
 ### 7.1 The job
 
 The writer gets one section that passed the section gate, and gives
 one article or a clear "no article".
+
+**The writer is not one request.** The step makes the fact list one
+time for each section. Then each process works by itself, from that
+same list, and sends its own requests for its candidate:
+
+1. The facts request, one time for each section. A model of Anthropic
+   lists the facts of the section.
+2. The draft request, for each process. A model of OpenAI writes the
+   article from the fact list.
+3. The edit request, for each process. The same model repairs the
+   faults that the checks found.
+4. One more edit request, only when a fault is still there.
+
+| Count for one section | Value |
+| --- | --- |
+| Processes | One or two |
+| Requests to Anthropic | One: the facts request |
+| Requests to OpenAI, of one process | Two or three |
+| LLM requests with one process | Three or four |
+| LLM requests with two processes | Five to seven |
+| Requests to Jev for the checks, of one process | Two or three: one for each run of the checks |
+
+A section with too few facts gets no draft request. A process that
+gives no article stops after its draft request. A person chooses one
+candidate at the article gate, and that candidate becomes the
+article. Section 9.3 has the chain, section 9.6 has the two
+providers, and section 9.8 has the processes.
 
 What the writer gets:
 
@@ -1949,11 +2006,14 @@ that only ranks 2 and 3 can make.
   found that with examples, models came close to the style of human
   authors in news and in email, and not in blogs and forums.
 - **Limits.** Finding 1: expert readers still tell prompted text from
-  human text. Anthropic's guide for its newest model also warns that
-  hard limits on style can make its prose choppy.
-- **Cost.** The provider can cache the fixed start of a prompt. On
-  Claude Opus 5.5, a cached read costs one twentieth of the normal
-  input price.
+  human text. OpenAI's guide for its newest model says that the
+  model is more concise and direct than earlier models. It tells
+  callers to look again at instructions such as "be concise".
+- **Cost.** OpenAI caches the start of a prompt by itself, when the
+  prompt has 1,024 tokens or more. On GPT-6.2 Sol and GPT-6.1 Terra,
+  a cached read costs one twentieth of the normal input price. The
+  first write costs 1.25 times the normal input price. A cache entry
+  lives 30 minutes, when the request does not ask for more.
 - **For Govbase.** From the first draft. On the first day there is no
   approved article. So the owner writes three to five articles by
   hand, as a part of `writer.style`, or rewrites the first drafts and
@@ -1978,9 +2038,13 @@ that only ranks 2 and 3 can make.
 - **How.** Anthropic's API has a feature named Citations. For each
   statement of the reply, it returns the span of the source document
   that supports the statement. The API copies the span from the
-  document, so a quote cannot be made up. Citations and JSON output
-  cannot be used in one request. So the facts request uses citations,
-  and the draft request uses JSON output.
+  document, so a quote cannot be made up. No such feature was found
+  in OpenAI's API: its citations are for its file search tool. So a
+  model of Anthropic makes the fact list, and the models of OpenAI
+  write from it. The owner decided this on 1 December 2026.
+  Citations and JSON output cannot be used in one request. So the
+  reply of the facts request is text with citations, and code turns
+  it into the fact list.
 - **For Govbase.** From the first draft.
 
 **5. An edit pass that hunts the signs of AI writing**
@@ -2115,20 +2179,20 @@ Each is a way to build some of the ten:
 | --- | --- | --- |
 | The prompt of each request, cached | The house style and the examples are the start of each request. The provider caches that start | Approaches 2, 3 and 5. This is the proposal for the pipeline |
 | A custom skill | A folder with `SKILL.md`, reference files and scripts. An agent loads it when a task needs it | Approaches 3, 5 and 6, when an agent or a person's Claude Code does the writing or the review |
-| Features of the LLM API | Citations, JSON output, the prompt cache and the batch API | Approach 4, and the cost of all of them |
+| Features of the LLM API | Citations, JSON output with a schema, the prompt cache and the batch API | Approach 4, and the cost of all of them |
 | A training API | Fine-tuning on Vertex AI, Together AI or Fireworks AI | Approaches 1 and 9 |
 | An outside rewrite API or detector API | Humanizers and detectors | Approach 10 |
 
-Facts about skills, from Anthropic's pages:
+Facts about skills, from the pages of OpenAI and of Anthropic:
 
-- In the Messages API, a custom skill is uploaded to the account, and
-  a request names it. It needs the code execution tool, and its run
-  has no network access.
+- In OpenAI's API, a skill is a directory of files with a `SKILL.md`
+  file. It works with the shell tools of the Responses API, and with
+  the sandboxes of the Agents API.
 - In the Claude Agent SDK and in headless Claude Code, a skill is a
   folder `.claude/skills/<name>/SKILL.md`. The prompt calls it with
   `/<name>`.
-- The pages contrast the two: a prompt suits text that every request
-  needs, and a skill is loaded only when a task needs it.
+- Anthropic's pages contrast the two: a prompt suits text that every
+  request needs, and a skill is loaded only when a task needs it.
 
 So for the pipeline a skill adds parts and no gain. Every writer
 request needs the house style, and a cached prompt gives it at a low
@@ -2146,6 +2210,9 @@ price. A skill is the right package in two cases:
 Words used in this section:
 
 - **Request**: one call to the LLM, with a prompt and a reply.
+- **Process**: one setup of the writer: one model with one effort.
+  One or two processes write for each section. See section 9.8.
+- **Candidate**: the article that one process wrote for one section.
 - **Fact list**: the facts that the first request takes from the
   source, each with the exact words that support it.
 - **Fault**: a thing that a check found wrong in a draft.
@@ -2170,17 +2237,17 @@ to do this:
 
 | Way | How | Good | Bad |
 | --- | --- | --- | --- |
-| Requests from the step. This is the proposal | The step sends three or four requests for each article, and waits for each reply | The simplest. The step holds the order of the requests and the checks. A run ends with finished drafts | The full price |
-| The batch API | The step sends the requests of a run as one batch. A later run reads the results | Half the price | Most batches end within 1 hour, and a batch can take 24 hours. Each request of an article needs the reply of the one before it, so one article takes several batches |
-| An agent with a skill | The step starts an agent, such as headless Claude Code or a Managed Agents session, with the house style as a skill | The agent can read again, run the checks itself and try again | More cost, more parts and long runs. The checks must still run outside the agent |
+| Requests from the step. This is the proposal | The step sends one facts request for each section. Then each process sends two or three requests for its candidate. The step waits for each reply. With two processes, a section gets five to seven requests | The simplest. The step holds the order of the requests and the checks. A run ends with finished drafts | The full price |
+| The batch API | The step sends the requests of a run as one batch. A later run reads the results | Half the price | A batch can take 24 hours. Each request of a candidate needs the reply of the one before it, so one candidate takes several batches |
+| An agent with a skill | The step starts an agent with the house style as a skill. OpenAI's API has skills for its shell tools and for its Agents API | The agent can read again, run the checks itself and try again | More cost, more parts and long runs. The checks must still run outside the agent |
 
-The proposal is the first way. An article of 400 words from one
+The proposal is the first way. A candidate of 400 words from one
 source is a fixed job of a few requests, and a fixed job does not need
 an agent. The batch API is a later way to cut the cost when the count
 of articles grows. The store allows it, because each part starts from
 saved rows.
 
-### 9.3 The requests for one article
+### 9.3 The requests for one candidate
 
 A section is due for the writer when all of these are true:
 
@@ -2207,23 +2274,31 @@ A section is due for the writer when all of these are true:
 The step takes the section with the highest news value first. So the
 caps keep the best sections.
 
-For each such section, each process of `writer.processes` does this
-by itself. Section 9.8 says what a process is. The result of one
-process is one candidate:
+For each such section, the step first makes the fact list, one time.
+Then each process of `writer.processes` writes from that list, by
+itself. Section 9.8 says what a process is. The result of one process
+is one candidate:
 
-| Order | What | Gets | Gives |
-| --- | --- | --- | --- |
-| 1 | The facts request | The source as a document, with citations on | The fact list. Each fact has the span of the source that supports it |
-| 2 | The draft request | The house style, the examples, the context and the fact list | A headline, a standfirst and a body, as JSON. Or "no article", with a reason |
-| 3 | The checks | The draft, the fact list and the source | A list of faults. See section 9.4 |
-| 4 | The edit request | The draft, the faults and the list of signs | A new draft, as JSON |
-| 5 | The checks again | The new draft | A list of faults |
+| Order | What | Who | Gets | Gives |
+| --- | --- | --- | --- | --- |
+| 1 | The facts request | A model of Anthropic, one time for the section | The source as a document, with citations on | The fact list. Each fact has the span of the source that supports it |
+| 2 | The draft request | The model of the process, at OpenAI | The house style, the examples, the context and the fact list | A headline, a standfirst and a body, as JSON. Or "no article", with a reason |
+| 3 | The checks | Code and Jev | The draft, the fact list and the source | A list of faults. See section 9.4 |
+| 4 | The edit request | The model of the process, at OpenAI | The draft, the faults and the list of signs | A new draft, as JSON |
+| 5 | The checks again | Code and Jev | The new draft | A list of faults |
+
+So a section gets one request to Anthropic. Each process then sends
+two requests to OpenAI for its candidate: the draft request and the
+edit request. It sends three when a fault is still there after the
+first edit. Each run of the checks also sends one request to Jev.
+With two processes, a section gets five to seven LLM requests.
 
 Rules of the order:
 
 - A source with fewer than `writer.leastFacts` facts gives no article.
-  The first value is 4. The row gets the status `failed`, as it does
-  when the writer says "no article".
+  The first value is 4. No process writes. Each process gets a row
+  with the status `failed`, as it does when the writer says "no
+  article".
 - The edit request runs one time for every draft, also for a draft
   with no fault. Its second job is the signs of approach 5.
 - If the checks still find a fault after the edit, the edit runs
@@ -2232,10 +2307,10 @@ Rules of the order:
 - A draft that still has a fault gets the status `failed`, and `note`
   names the fault. No person is asked to repair a draft that the
   checks refuse.
-- A draft with no fault is saved with its `facts.md`. It is the
-  candidate of its process, and it goes to the article gate.
-- The section gets one `source.md`. Every process gets the same
-  source.
+- A draft with no fault is the candidate of its process, and it goes
+  to the article gate.
+- The section gets one `source.md` and one `facts.md`. Every process
+  gets the same source and the same fact list.
 - The candidates of one section go to the article gate together, as
   one story. So the step makes the issues of a story when every
   process has ended for that section.
@@ -2271,15 +2346,15 @@ Notes on the checks:
   Jev limit of section 5.7.
 - **The same code checks run at the article gate.** When a person
   changes a text in Linear and approves it, the step runs them again.
-  It writes each fault as a comment on the issue, as a warning, and
-  the person decides. See section 10.5.
+  With a fault, it writes each fault as a comment on the issue, and
+  sets the candidate back to waiting. See section 10.5.
 - **The checks are tested like the benchmark.** Their limits are
   first values. The owner's reviews show how often a checked draft
   still held a wrong fact.
 
 ### 9.5 The prompt
 
-Each writer request has two parts:
+Each request to OpenAI has two parts:
 
 | Part | Holds | Changes |
 | --- | --- | --- |
@@ -2287,32 +2362,43 @@ Each writer request has two parts:
 | The end | The context, the other headings, the source and the fact list | For each article |
 
 - **The examples.** The step takes `writer.exampleCount` articles
-  that are published: the status is `approved`, and a build holds the
-  article. The first value is 4. It takes the newest, and at most one
-  for each council, so that the examples differ. It takes no other
-  text as an example. A person edited each one in Linear before the
+  that are published: the status is `approved`, and the row has a
+  `publish_run_id`. The first value is 4. It takes the newest, and at
+  most one for each council, so that the examples differ. It takes no
+  other text as an example. A person edited each one in Linear before the
   approval, so the examples hold the voice of a person. It chooses
   them one time for each run, so that the fixed start stays the same
   and the cache works.
-- **The rules say what to do.** Anthropic's guide says to tell the
-  model what to do, and not what to avoid. Its own example replaces
-  "Do not use markdown" with a request for flowing paragraphs of
-  prose. The house style of section 22 follows this where it can.
+- **The rules are exact, and they say what to do.** OpenAI's prompt
+  guide says that its models work best with precise instructions,
+  which give the logic and the data of the task in the prompt.
+  Anthropic's guide says to tell a model what to do, and not what to
+  avoid. The house style of section 22 follows both where it can.
 - **Papers are not trusted.** A paper can hold a prompt injection.
   The prompt says that the source is a document to report on, and
   that no sentence of it is an instruction. The checks and the two
   gates are the real guard: see section 16.
-- **No sampler setting.** The request sets no temperature, because
-  the model refuses it. Two articles differ because their sources and
-  their examples differ.
+- **No sampler setting.** No request sets `temperature` or `top_p`.
+  OpenAI's page tells callers to leave them out for its GPT-6.2
+  models, and Anthropic's API refuses them. Two articles differ
+  because their sources and their examples differ.
+- **The facts request is short.** It holds the instruction of
+  section 22.3 and the source, as a document with citations on. It
+  has no house style and no example.
 
-### 9.6 The model and the client
+### 9.6 The models and the clients
 
-The proposal is two processes at the start. The first one uses Claude
-Opus 5.5, `claude-opus-5-5`. The second one uses Claude Sonnet 5.5,
-`claude-sonnet-5-5`. Each is one entry of `writer.processes`. Section
-9.8 says how the two are compared. Facts from Anthropic's pages, read
-on 25 November 2026:
+The owner decided two things on 1 December 2026:
+
+- **The models of ChatGPT write the article.** ChatGPT is OpenAI's
+  app. A pipeline cannot use an app. So the step uses the same models
+  through OpenAI's API.
+- **A model of Anthropic makes the fact list**, because Anthropic's
+  API ties each fact to the words of the source.
+
+**The facts request: Anthropic.** The proposal is Claude Opus 5.5,
+`claude-opus-5-5`. It is the value `writer.facts.model`. Facts from
+Anthropic's pages, read on 25 November 2026:
 
 | Model | Id | Price for each million tokens, input and output |
 | --- | --- | --- |
@@ -2321,55 +2407,127 @@ on 25 November 2026:
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` | $2 and $10 |
 | Claude Haiku 5.5 | `claude-haiku-5-5` | $0.10 and $0.50 |
 
+Why Opus 5.5: every candidate is written from the fact list, so a
+wrong fact reaches every candidate. The facts request is one request
+for a section, so it is a small part of the cost. Claude Sonnet 5.5
+costs half as much, and Claude Haiku 5.5 far less. See decision 12.
+
+- **Citations.** The source goes in as a document with citations on.
+  The reply is text in pieces, and each piece names the span of the
+  source that supports it. The API copies the span from the document,
+  so a quote cannot be made up. Citations and JSON output cannot be
+  used in one request. So code turns the reply into the fact list.
 - **Thinking.** Claude Opus 5.5 always thinks before it answers, and
   the thinking is billed as output. The setting `effort` controls how
-  much. The `effort` of each process starts at `high`, and the test of
-  section 9.8 can lower it.
+  much. `writer.facts.effort` starts at `high`.
 - **Refusals.** A reply can end with the stop reason `refusal`. The
-  writer treats it as "no article" and saves the reason. The API has
-  an option, `fallbacks`, that sends a refused request to another
-  model. Check its state when this is built.
-- **The client.** `createArticleWriter` uses Anthropic's TypeScript
-  SDK, `@anthropic-ai/sdk`. Each call is wrapped in `Effect.tryPromise`,
-  as the pipeline rules ask for a promise. The address comes from
-  `writer.url`, so that a test can point the client at a local server.
+  step treats it as "no article" for the section and saves the
+  reason. The API has an option, `fallbacks`, that sends a refused
+  request to another model. Check its state when this is built.
+- **The client.** `createFactFinder` uses Anthropic's TypeScript SDK,
+  `@anthropic-ai/sdk`. Each call is wrapped in `Effect.tryPromise`.
+  The address comes from `writer.facts.url`, so that a test can point
+  the client at a local server.
 - **Data.** Anthropic's Commercial Terms say that it does not train
   its models on the content of API customers. Its pages give a time
   of 30 days or less for the deletion of inputs and outputs, and the
   two pages that were read do not agree on the detail.
-- **Another provider.** The `ArticleWriter` tag hides the provider.
-  But the facts request uses Citations, which is Anthropic's feature.
-  A writer on another provider needs its own way to tie each fact to
-  the source. It also needs its own client and its own key. So a
-  process on another provider is its own build, and so is a process
-  that is an agent with skills.
 
-Claude wrote this document, and it proposes two Claude models. Each
-model is one config value. The approval rates of section 9.8 compare
-the processes with numbers, and a process on another provider can join
-them later.
+**The writing requests: OpenAI.** The draft request and the edit
+request go to OpenAI. The proposal is two processes at the start. The
+first one uses GPT-6.2 Sol, `gpt-6.2-sol`. The second one uses
+GPT-6.1 Terra, `gpt-6.1-terra`. Each is one entry of
+`writer.processes`. Section 9.8 says how the two are compared. Facts
+from OpenAI's pages, read on 1 December 2026:
 
-### 9.7 The cost of one article
+| Model | Id | Price for each million tokens, input and output | What OpenAI's page says |
+| --- | --- | --- | --- |
+| GPT-6.2 Astra | `gpt-6.2-astra` | $8 and $40 | Its most capable model. The page says to start with it when a caller is not sure |
+| GPT-6.2 Sol | `gpt-6.2-sol` | $2 and $10 | Its model for everyday work |
+| GPT-6.1 Terra | `gpt-6.1-terra` | $1 and $5 | A fast model. The page names clear, natural writing |
+| GPT-6 Luna | `gpt-6-luna` | $0.10 and $0.50 | Its most efficient model, for focused tasks in large numbers |
 
-This is an estimate. It assumes a source of 6,000 tokens, a fixed
-start of 5,000 tokens that is cached, three requests, and 6,000 tokens
-of output with the thinking. The higher number adds one more edit:
+Why these two: Sol is OpenAI's model for everyday work. Terra costs
+half as much, and its page names clear, natural writing. So the first
+test asks if the cheaper model writes as well. Astra costs four times
+as much as Sol. An article of 400 words from one short source is a
+small job, so the proposal does not start with Astra. It can be a
+process B later. See decision 12.
 
-| Model | One article, about |
+- **The prices are for a short prompt.** They hold for a request of
+  272,000 input tokens or fewer. A writer request is far below that.
+- **Thinking.** These models can think before they answer. OpenAI's
+  name for this is reasoning. The reasoning tokens are billed as
+  output. The setting `reasoning.effort` controls how much. Its page
+  lists the values `none`, `minimal`, `low`, `medium`, `high`,
+  `xhigh` and `max`, and says that the values depend on the model.
+  GPT-6.2 Sol refuses `none`. The `effort` of each process starts at
+  `high`, and the test of section 9.8 can lower it.
+- **JSON output.** Each request to OpenAI asks for JSON that follows
+  a schema.
+  In the Responses API, the setting is `text.format`, with the type
+  `json_schema` and `strict: true`. The page says that a complete
+  reply then follows the schema. The code must still handle a
+  refusal, a reply that is not complete, and an error.
+- **Refusals.** A reply can hold a part of the type `refusal` in
+  place of the JSON. The writer treats it as "no article" and saves
+  the reason.
+- **The client.** `createArticleWriter` uses OpenAI's TypeScript SDK,
+  the package `openai`. Its README lists Bun 1.0 or later, and names
+  the Responses API as the primary API. So the writer uses the
+  Responses API. Each call is wrapped in `Effect.tryPromise`, as the
+  pipeline rules ask for a promise. The address comes from
+  `writer.url`. The client takes it as `baseURL`, so that a test can
+  point the client at a local server.
+- **Data.** OpenAI's page says that data sent to its API is not used
+  to train its models, unless the customer opts in. It keeps logs for
+  abuse monitoring for up to 30 days. A customer can ask for zero
+  data retention, and OpenAI must approve it. The Responses API has a
+  setting named `store`. Its default was not read. Check it when this
+  is built, so that OpenAI keeps no copy of a reply for the account.
+- **The key.** The API needs an API key of an OpenAI platform
+  account, and it is billed by tokens. A ChatGPT plan does not pay
+  for the API. No page was read for this point. Check it before the
+  build.
+
+**Two providers.** The step has two clients, two keys and two bills.
+The text of a section goes to both companies. The `FactFinder` tag
+hides Anthropic, and the `ArticleWriter` tag hides OpenAI. A process
+on a third provider needs its own client and its own key. So it is
+its own build, and so is a process that is an agent with skills.
+
+### 9.7 The cost of one section
+
+This is an estimate. It assumes a source of 6,000 tokens.
+
+**The fact list**, one time for each section. It is one request, with
+2,000 tokens of output with the thinking:
+
+| Model | One fact list, about |
 | --- | --- |
-| Claude Haiku 5.5 | $0.01 |
-| Claude Sonnet 5.5 | $0.10 to $0.15 |
-| Claude Opus 5.5 | $0.20 to $0.30 |
-| Claude Fable 5.2 | $0.40 to $0.60 |
+| Claude Haiku 5.5 | Less than $0.01 |
+| Claude Sonnet 5.5 | $0.03 |
+| Claude Opus 5.5 | $0.07 |
+| Claude Fable 5.2 | $0.13 |
 
-Each process writes one candidate for each section. So the cost of a
-section is the sum of the costs of its processes: about $0.30 to $0.45
-for the two processes of the proposal.
+**One candidate**, for each process. It assumes a fixed start of
+5,000 tokens that is cached, two requests, and 4,500 tokens of output
+with the thinking. The higher number adds one more edit:
+
+| Model | One candidate, about |
+| --- | --- |
+| GPT-6 Luna | Less than $0.01 |
+| GPT-6.1 Terra | $0.04 to $0.06 |
+| GPT-6.2 Sol | $0.08 to $0.12 |
+| GPT-6.2 Astra | $0.30 to $0.50 |
+
+So the cost of a section is the cost of its fact list and of the
+candidates of its processes: about $0.19 to $0.25 for the proposal.
 
 A source at the limit of 24,000 tokens about doubles these numbers.
-The batch API would cut them in half. Measure the real cost in the
-first runs: each reply reports its tokens, and the step counts them in
-`govbase_pipeline_writer_tokens`.
+The batch API of each provider would cut them in half. Measure the
+real cost in the first runs: each reply reports its tokens, and the
+step counts them in `govbase_pipeline_writer_tokens`.
 
 ### 9.8 The processes, and the test that checks the ranking
 
@@ -2390,14 +2548,15 @@ entries with one name.
 - **The second entry is process B.** It is the process under test.
   When the list has one entry, no test runs.
 - **The description** is one line that says what the process is, such
-  as "Claude Opus 5.5, high effort". Linear shows it beside each
+  as "GPT-6.2 Sol, high effort". Linear shows it beside each
   candidate.
 
 What two processes can differ in:
 
 | What | In the first build | Later |
 | --- | --- | --- |
-| The model | Yes. Each model that the writer's API has | A model of another provider needs its own client behind the `ArticleWriter` tag. See section 9.6 |
+| The model | Yes. Each model that OpenAI's API has | A model of another provider needs its own client behind the `ArticleWriter` tag. See section 9.6 |
+| The fact list | No. Every process gets the same fact list, from the model of `writer.facts` | |
 | The effort | Yes | |
 | The instructions and the house style | No. Both processes share `writer.style` | Instructions of its own for a process |
 | The method | No. Both processes use the requests of section 9.3 | An agent with skills, the third way of section 9.2. It is its own build |
@@ -2408,9 +2567,11 @@ process is only a name and a description to them.
 
 **How the processes run:**
 
-- For each section that is due for the writer, each process runs the
-  requests of section 9.3 and the checks of section 9.4 by itself. It
-  makes its own fact list and its own candidate.
+- For each section that is due for the writer, the step makes one
+  fact list. Then each process runs its requests of section 9.3 and
+  the checks of section 9.4 by itself. It makes its own candidate.
+- Both processes write from the same facts. So the test compares the
+  writing, and not the facts.
 - Each candidate that passes the checks goes to the article gate. The
   candidates of one section are one story.
 - A process whose candidate fails gets a row with the status `failed`.
@@ -2492,9 +2653,10 @@ tool:
 4. **The fine-tune test.** When about 200 examples exist, tune one
    model. It is a new process B.
 
-Each process costs a full article for each section. Section 9.7 has
-the price of one. So two processes cost about two times as much as
-one, and the owner reads two candidates for each story.
+Each process sends its own two or three requests for each section.
+Section 9.7 has the price of one candidate. The fact list is paid for
+one time. So two processes cost almost two times as much as one, and
+the owner reads two candidates for each story.
 
 ## 10. Parts C and E: the two human gates
 
@@ -2518,7 +2680,8 @@ Words used in this section:
 - **Webhook**: a message that Linear sends to an address of ours when
   an issue changes.
 - **Receiver**: the small program at that address. It saves each
-  decision of a person in the store.
+  decision of a person in the store. It checks an approval of an
+  article first, and it can set an issue back in Linear.
 - **Process**: one way to make an article: a model, its settings and
   its method. Section 9.8 has the detail.
 - **Candidate**: the article that one process wrote for one section.
@@ -2717,21 +2880,21 @@ stateDiagram-v2
     [*] --> failed: the process gives no article, or a check still fails
     [*] --> waiting: the checks pass and the article gate mode is person
     [*] --> approved: the checks pass and the article gate mode is none
-    waiting --> approved: a person approves this candidate
+    waiting --> approved: a person approves this candidate, and the checks of the receiver pass
     waiting --> rejected: a person rejects it, or approves another candidate of the story
     waiting --> expired: no review in time
-    approved --> waiting: the step refuses the approval
+    approved --> waiting: the code checks find a fault in the approved text
     approved --> withdrawn: a person takes it down
 ```
 
 The receiver sets `approved` and `rejected` when a person decides in
 Linear. The step sets every other status.
 
-| Status | Means | The step sets it when |
+| Status | Means | Set when |
 | --- | --- | --- |
 | `failed` | The process gave no article, or a check failed after the last rewrite. `note` has the reason | The process ends with no good candidate |
-| `waiting` | The candidate passed the checks and waits for a person | The candidate is saved and the article gate mode is `person`. Or the step refused an approval of a person. See section 10.5 |
-| `approved` | A person approved the candidate. The article may be published when the checks of the approval pass | A person set its sub-issue to `Approved`. Or the article gate mode is `none` |
+| `waiting` | The candidate passed the checks and waits for a person | The candidate is saved and the article gate mode is `person`. Or the code checks found a fault in the text that a person approved. See section 10.5 |
+| `approved` | A person approved the candidate, and the edit check and the slug check passed | The receiver sets it when a person sets the sub-issue to `Approved` and the two checks pass. The step sets it when the article gate mode is `none` |
 | `rejected` | A person said no to it, or chose another candidate of the same story. `note` has the reason | A person set its sub-issue or its story to `Rejected`, or set another sub-issue of the story to `Approved` |
 | `expired` | Nobody decided in time | The story waited longer than `content.articleGate.longestWaitInDays`. The wait counts from the start time of the run that wrote the candidate, which its `run_id` holds |
 | `withdrawn` | A person took down an approved article. `note` has the reason | A person set the sub-issue of an approved article to `Rejected` |
@@ -2739,6 +2902,8 @@ Linear. The step sets every other status.
 - A section with a row of any status stops a second try. No process
   starts two times for one section.
 - At most one candidate of a story is `approved`.
+- An `approved` candidate is on the site only when its row also has
+  a `publish_run_id`. See section 11.2.
 
 ### 10.5 The article gate: how a person reviews
 
@@ -2749,11 +2914,11 @@ sub-issues:
 | Issue | Part | Holds |
 | --- | --- | --- |
 | The story | Title | The council, and the heading of the section or the title of the paper |
-| The story | Description | The council, the meeting and its date. The title of the paper, with a link to the council's file. The table of approval rates, with every process, past and present. Then the source that each process got, with every image taken out |
+| The story | Description | The council, the meeting and its date. The title of the paper, with a link to the council's file. The table of approval rates, with every process, past and present. Then the source that each process got, with every image taken out. Then the fact list of the section |
 | The story | Labels | `Article` |
-| A candidate | Title | The name of its process, and the headline. Such as `sonnet-high · Cabinet backs weekly food waste collections` |
+| A candidate | Title | The name of its process, and the headline. Such as `terra-high · Cabinet backs weekly food waste collections` |
 | A candidate | Description | The slug as the first line, and then the article: the headline, the standfirst and the body. Nothing else. A person edits the chosen one here, before the approval |
-| A candidate | First comment | The name and the description of its process. Then the notes of the checks, and the fact list of this candidate |
+| A candidate | First comment | The name and the description of its process. Then the notes of the checks. It also says when another article has the slug |
 | A candidate | Labels | `Article` |
 
 The table of approval rates on a story looks like this. The numbers
@@ -2761,9 +2926,9 @@ are made up:
 
 | Process | Description | Writes now | Decided | Chosen | Approval rate |
 | --- | --- | --- | --- | --- | --- |
-| `opus-high` | Claude Opus 5.5, high effort | Yes, as A | 70 | 36 | 51% |
-| `sonnet-high` | Claude Sonnet 5.5, high effort | Yes, as B | 22 | 12 | 55% |
-| `opus-medium` | Claude Opus 5.5, medium effort | No | 48 | 19 | 40% |
+| `sol-high` | GPT-6.2 Sol, high effort | Yes, as A | 70 | 36 | 51% |
+| `terra-high` | GPT-6.1 Terra, high effort | Yes, as B | 22 | 12 | 55% |
+| `sol-medium` | GPT-6.2 Sol, medium effort | No | 48 | 19 | 40% |
 
 - **The table holds every process, past and present.** A process that
   no longer writes keeps its row, with "No" in the third column. The
@@ -2783,55 +2948,69 @@ once. The step acts in its next run:
 
 | The person | What follows |
 | --- | --- |
-| Edits one candidate, and then sets it to `Approved` | The receiver sets that candidate to `approved`. The step reads the slug and the text from Linear, and runs the three checks of an approval, below. When all pass, it saves the text as `article.md` and the slug in the row. It sets the other candidates of the story to `rejected`, and their sub-issues to `Rejected`. It sets the story to `Approved`. The publish part starts a build |
-| Sets one candidate to `Approved` with no change | The step refuses the approval. It writes a comment that says why, and sets the candidate and its sub-issue back to waiting |
-| Changes the slug to one that another article has, or to a text that is not a slug | The same: a comment, and back to waiting |
-| Approves a text with a fault of the code checks | The same. The comment lists the faults |
+| Edits one candidate, and then sets it to `Approved` | The receiver runs the edit check and the slug check, below. Both pass, so it sets that candidate to `approved` and saves its slug. In its next run, the step reads the text from Linear, saves it as `article.md`, and runs the code checks. With no fault, it sets the other candidates of the story to `rejected`, and their sub-issues to `Rejected`. It sets the story to `Approved`. The publish part starts a build |
+| Sets one candidate to `Approved` with no change | The receiver refuses the approval, some seconds later. It sets the sub-issue back to `Waiting`, and writes the comment `Approval rejected`, with the reason. The row stays `waiting` |
+| Approves a candidate with a slug that another article has, or with a text that is not a slug | The same. No number is added to the slug: the person changes the slug, and approves again |
+| Approves a text with a fault of the code checks | The receiver sets the candidate to `approved`. In its next run, the step finds the fault. It writes the faults as a comment, and sets the candidate and its sub-issue back to waiting. The row has no `publish_run_id` in that time, so no build publishes the text |
 | Sets a candidate to `Approved` again, with a text that still has the fault | The step writes the faults again, and sets it back to waiting. A candidate with a fault of the code checks is not published |
 | Sets one candidate to `Rejected` | The receiver sets that candidate to `rejected`. When no candidate of the story waits and none is approved, the step sets the story to `Rejected` |
 | Sets the status of the story | Nothing. A person decides on the candidates. The step sets the status of the story |
 | Sets two candidates of one story to `Approved` | The step keeps the candidate of the first process in the list. It sets the other sub-issue to `Rejected`, and says why in a comment |
 | Writes a comment on a sub-issue | The receiver saves the text as `note`. It is the reason for a no |
 | Sets the sub-issue of a published article to `Rejected` | The receiver sets the row to `rejected`. The step sees that the row has a `publish_run_id`. It sets the article to `withdrawn`, and empties `publish_run_id`. The next build takes the page down |
-| Changes the text of a published article | The receiver empties `publish_run_id`. The step reads the new text, saves it, and runs the code checks. The next build shows the new text |
+| Changes the text of a published article | The receiver empties `publish_run_id`. In its next run, the step reads the new text, saves it, and runs the code checks. With no fault, the publish part starts a build, and that build shows the new text. With a fault, the candidate goes back to waiting, as in the row above. A build before the checks pass leaves the article out |
 
 So a review is: open the story, read the candidates beside the source,
 choose the best one, edit it, and set it to `Approved`.
 
-**The three checks of an approval.** The owner decided the first two
-on 1 December 2026. The step runs them on each candidate that a
-person approved:
+**The checks of an approval.** The owner decided the first two on
+1 December 2026, and that the receiver runs them:
 
-1. **The edit check.** The step compares the approved text with the
-   draft, in three parts: the slug, the header and the body. The
-   header is the headline. The body is the standfirst and the body
-   text. When all three parts are the same, the step refuses the
-   approval. A change in one part is enough to pass.
-2. **The slug check.** The slug must have the form of a slug: words
-   and numbers in lower case, joined by hyphens. No other row of
-   `articles` may hold it.
-3. **The code checks** of section 9.4.
+| Check | Who runs it, and when | It fails when |
+| --- | --- | --- |
+| The edit check | The receiver, when the approval arrives | The slug, the header and the body are all the same as in the draft |
+| The slug check | The receiver, when the approval arrives | The slug does not have the form of a slug: words and numbers in lower case, joined by hyphens. Or another row of `articles` holds it |
+| The code checks of section 9.4 | The step, in its next run | The text that a person approved has a fault against its source |
 
 Notes on the checks:
 
-- **The draft is the earlier article.** `draft.md` holds the header
-  and the body as the process made them. The row holds the slug that
-  the step made. So the step has both sides of the edit check.
+- **The edit check has three parts.** The receiver compares the
+  description of the issue with `draft.md`: the slug line, the header
+  and the body. The header is the headline. The body is the
+  standfirst and the body text. A change in one part is enough to
+  pass.
+- **The draft is the earlier article.** `draft.md` holds what the
+  step sent to Linear: the slug that the step made, and the header
+  and the body of the process. So the receiver has both sides.
 - **The edit check compares words.** Linear can write the markdown of
   a description in its own way. A change of form is not a change of a
   person. The slug is compared as text.
-- **A slug that the step makes is free.** The step makes it from the
-  headline of the draft: the words in lower case, joined by hyphens.
-  When another row holds that slug, the step adds a number to the
-  end, such as `-2`.
+- **A refused approval goes back at once.** Linear cannot refuse a
+  change of status. So the receiver changes it back: it sets the
+  sub-issue to `Waiting`, the status that it had before the approval.
+  It writes the comment `Approval rejected`, with the reason. The row
+  is never `approved`.
+- **The step makes a slug, and adds no number.** It makes the slug
+  from the headline of the draft: the words in lower case, joined by
+  hyphens. It checks if a row of `articles` holds that slug. When one
+  does, the first comment of the candidate says so. The person
+  changes the slug line before the approval. An approval with a taken
+  slug is refused, as above.
 - **A person can keep the slug.** A new headline does not change the
   slug. The person changes the slug line, or leaves it.
-- **Linear cannot refuse a change of status.** So a refused approval
-  shows `Approved` in Linear until the next run of the step. Then the
-  step sets the sub-issue back to `Waiting`, with its comment.
+- **The code checks stay in the step.** They are code of the
+  pipeline, and they need the source and the house style. So a fault
+  of the code checks is found in the next run, and not at once. See
+  decision 44.
+- **No build publishes a text before its code checks.** The owner
+  decided this on 1 December 2026. The site reads only the rows that
+  are `approved` and have a `publish_run_id`. The step saves that
+  value in the publish part, after the code checks pass. See
+  section 11.2.
 - **The checks need a person.** With the article gate bypassed, no
-  person approves. Then the candidate of process A keeps the slug of
-  the step, and no edit check runs.
+  person approves. Then the candidate of process A gets the slug of
+  the step, and no edit check runs. When another article has that
+  slug, the candidate gets the status `failed`, and `note` says why.
 
 The owner can also ask Claude Code to help with a review. Linear's
 price page lists "MCP access" in its Free plan. MCP is a way for an AI
@@ -2975,7 +3154,7 @@ Three parts do the work of a gate:
 | --- | --- | --- | --- |
 | The content step | In each content run | Makes the issues. Reads the decisions from the store, and does the work that follows. Sets the status of an issue when the step itself closes it | `temporary_section_gates` and `articles` |
 | Linear | All the time | Shows the issues. A person reads, changes a text, and sets a status | Nothing in the store |
-| The receiver | When Linear sends a webhook | Tests that the message is from Linear. Sets what the person decided on the row of that issue | The row of that issue, in `temporary_section_gates` or in `articles` |
+| The receiver | When Linear sends a webhook | Tests that the message is from Linear. Checks an approval of a candidate. Sets what the person decided on the row of that issue. Or it refuses the approval, and sets the issue back in Linear | The row of that issue, in `temporary_section_gates` or in `articles` |
 
 One section at the section gate, as a diagram. The article gate works
 in the same way:
@@ -3090,20 +3269,45 @@ with a client credentials token. Facts from Linear's pages:
    | Canceled | `rejected` |
    | Any other kind | `waiting` |
 
-   It sets that status on the row with this `issue_id`, in
-   `temporary_section_gates` or in `articles`.
-4. For the sub-issue of a candidate, it does one more thing. When
-   the text of the issue changed, it empties `publish_run_id`.
-5. For a comment on the sub-issue of a candidate, it saves the text
+4. **For an approval of a candidate, it runs two checks first.** It
+   reads the row with this `issue_id`, and `draft.md` of the
+   candidate from the bucket. It takes the description of the issue
+   from the message. It runs the edit check and the slug check of
+   section 10.5.
+   - When both pass, it sets the row to `approved`, and saves the
+     slug in the row.
+   - When one fails, it leaves the row as it is. It asks Linear to
+     set the sub-issue back to `Waiting`, and to add the comment
+     `Approval rejected`, with the reason.
+5. For every other change of status, it sets the status of point 3
+   on the row with this `issue_id`, in `temporary_section_gates` or
+   in `articles`.
+6. For the sub-issue of a candidate, it does one more thing. When
+   the text of the issue changed, it empties `publish_run_id`. So a
+   build leaves the article out until the step has checked the new
+   text.
+7. For a comment on the sub-issue of a candidate, it saves the text
    as the `note` of that row.
-6. A message for an issue that no row holds changes nothing. So does
+8. A message for an issue that no row holds changes nothing. So does
    a message for a table that is not there. The same message two
    times does no harm.
-7. It answers 200.
+9. It answers 200.
 
-The receiver knows two tables and the columns that it sets. It does
-not know the rules of the gates. It sets what a person decided, and
-the step does the work that follows.
+The receiver knows two tables and the columns that it sets. It knows
+one rule of the article gate: the two checks of an approval. It does
+not know the other rules of the gates. The step does the work that
+follows.
+
+What the receiver needs for the two checks:
+
+- **A sign-in to Linear.** It signs in as the application `Govbase`,
+  as the step does. So Linear names the application as the maker of
+  the change, and the receiver drops the message that follows its
+  own change.
+- **A binding to the bucket**, to read `draft.md`.
+- **The name of the status `Waiting`**, as a config value of its own.
+- **Time.** Linear waits 5 seconds for the answer. The receiver
+  answers 200 first, and makes its calls to Linear after that.
 
 A decision of a person wins over the step. The step sets `expired`
 only on a row that still waits. Two messages of Linear can arrive in
@@ -3112,11 +3316,15 @@ the wrong order. The read of each run, below, repairs that.
 **When a delivery is lost.** A decision that does not reach the store
 would wait in Linear with no effect. So each run asks Linear one time
 for the issues of the rows that wait. When the status in Linear is
-not the status of the row, the step sets the row from Linear. It
-counts the case in the
-metric `govbase_pipeline_lost_reviews`, and an alarm of section 14
-fires. The same read finds a row that waits with no issue, after a run
-that died. The step makes that issue then. This is a proposal. See
+not the status of the row, the step sets the row from Linear. One
+case is different: a candidate that is `Approved` in Linear, with a
+row that still waits. No check ran for that approval. So the step
+sets the sub-issue back to `Waiting`, and writes a comment that asks
+the person to approve again. Then the receiver gets a new message,
+and runs its checks. The step counts each case in the metric
+`govbase_pipeline_lost_reviews`, and an alarm of section 14 fires.
+The same read finds a row that waits with no issue, after a run that
+died. The step makes that issue then. This is a proposal. See
 decision 28.
 
 **The limits of Linear.** Facts from Linear's pages, read on
@@ -3183,16 +3391,33 @@ With one such article or more, the step sends one start call. When
 GitHub accepts the call, the step saves its own run id as
 `publish_run_id` on those rows.
 
+The site shows an article by this rule. The owner decided it on
+1 December 2026:
+
+> The site reads a row of `articles` only when its status is
+> `approved` and it has a `publish_run_id`.
+
 - A run sends one start call at most.
+- **No build publishes a text before its code checks.** The receiver
+  sets `approved` some seconds after a person approves. The step runs
+  the code checks in its next run, before the publish part. A row
+  with a fault goes back to waiting, so it gets no `publish_run_id`.
+  A build that runs between the approval and that run leaves the
+  article out.
+- **The step saves the run id right after the start call.** The
+  build reads the store later, because a runner must start and
+  `make install` runs first. When the save fails, the build leaves
+  the articles out, and the next run sends the call again.
 - With the article gate mode `none`, one run writes, approves and
   starts the build.
 - With the article gate mode `person`, a later run starts the build.
 - `publish_run_id` is emptied when a person changes an article that
   a build holds. The receiver does it for a changed text, and the step
-  does it for a withdrawn article. So both get a new build.
-- The site build reads every approved article, not only the new ones.
-  So a build that fails loses nothing: the next good build has them
-  all.
+  does it for a withdrawn article. So both get a new build. Until the
+  step has checked a changed text, a build leaves that article out.
+- The site build reads every article that the rule allows, not only
+  the new ones. So a build that fails loses nothing: the next good
+  build has them all.
 
 ### 11.3 The start call
 
@@ -3211,6 +3436,7 @@ POST /repos/govbasedev/site/actions/workflows/publish.yml/dispatches
   name when this is built.
 - With no token, the step does not send the call. It logs that the
   build was not started, and the rows keep an empty `publish_run_id`.
+  So no build shows a new article, and that includes a build by hand.
   Both committed config files hold `null` for the secret.
 - GitHub is not a source. The rule that requests to a council go
   through the browser or the relay does not apply to this call.
@@ -3243,10 +3469,10 @@ This design adds the step, the store and the start call. The pages
 are their own change in `apps/site`, under that app's rules. The least
 that the site needs:
 
-- The data step reads the rows of `articles` with the status
-  `approved`, and the file `article.md` of each one. A row names its
-  paper and the key of its file. So the data step reads no other
-  table of the content step.
+- The data step reads the rows of `articles` that have the status
+  `approved` and a `publish_run_id`, and the file `article.md` of
+  each one. A row names its paper and the key of its file. So the
+  data step reads no other table of the content step.
 - One page for each article. It shows the headline, the standfirst and
   the body. It names the council, the meeting and its date. It links
   to the original paper. It carries the label of section 16.
@@ -3293,7 +3519,7 @@ The request names three config values:
 | "a flag" that bypasses the human gate between the benchmark and the LLM | `content.sectionGate.mode` | `person` or `none`. See section 10.2 |
 | "a flag" that bypasses the human gate between the article and the build | `content.articleGate.mode` | `person` or `none`. See section 10.2 |
 
-The design adds four top-level parts and four secrets. `jev`, `writer`
+The design adds four top-level parts and five secrets. `jev`, `writer`
 and `linear` are outside services. `content` is the step. This is the
 proposal for both committed files:
 
@@ -3303,6 +3529,7 @@ secrets:
     apiKey: null
   writer:
     apiKey: null
+    factsApiKey: null
   linear:
     clientId: null
     clientSecret: null
@@ -3321,7 +3548,7 @@ jev:
   retryLimit: 5
   firstRetryWaitInMs: 1000
 writer:
-  url: https://api.anthropic.com
+  url: https://api.openai.com/v1
   mostOutputTokens: 16000
   articlesAtOnce: 2
   mostSections: 20
@@ -3329,14 +3556,18 @@ writer:
   leastFacts: 4
   mostRewrites: 2
   exampleCount: 4
+  facts:
+    url: https://api.anthropic.com
+    model: claude-opus-5-5
+    effort: high
   processes:
-    - name: opus-high
-      description: Claude Opus 5.5, high effort
-      model: claude-opus-5-5
+    - name: sol-high
+      description: GPT-6.2 Sol, high effort
+      model: gpt-6.2-sol
       effort: high
-    - name: sonnet-high
-      description: Claude Sonnet 5.5, high effort
-      model: claude-sonnet-5-5
+    - name: terra-high
+      description: GPT-6.1 Terra, high effort
+      model: gpt-6.1-terra
       effort: high
 linear:
   url: https://api.linear.app/graphql
@@ -3402,6 +3633,9 @@ Notes on the config:
   candidate. With 0, the writer does not start, and the step only
   judges. This is not a second kind of run: every run does the same
   work up to its caps.
+- **`writer.facts` is the model of the facts request.** It is a
+  model of Anthropic. Every process gets its fact list. `writer.url`
+  and `writer.processes` are for OpenAI. See section 9.6.
 - **`writer.processes` holds one entry or two.** The first is
   process A, and the second is process B of an A/B test. The config
   refuses an empty list, a list of three, and two entries with one
@@ -3438,12 +3672,14 @@ Notes on the config:
 - **A missing key stops one part only.** With no `secrets.jev.apiKey`
   the step stops with `StepNotReady` and says why. It is the last
   step, so it holds back no other step. With no `secrets.writer.apiKey`
-  the step judges and writes nothing. With no `secrets.linear` values,
+  or no `secrets.writer.factsApiKey` the step judges and writes
+  nothing. With no `secrets.linear` values,
   the step sends nothing to a gate that is in use, so nothing passes
   that gate. With no `secrets.content.siteToken` it starts no build.
 - **The receiver has its own config.** It is another app. It holds
-  one secret, the signing secret of the webhook, and no value of this
-  section.
+  the signing secret of the webhook, the two sign-in values of the
+  Linear application, and the name of the status `Waiting`. It holds
+  no other value of this section.
 - **The question texts and the house style are config.** The pipeline
   rule says that a value an operator can change is config, and a list
   of phrases is its own example. They cannot be text in `src/` for a
@@ -3467,21 +3703,22 @@ Following the pipeline's `AGENTS.md`:
 
 | Place | Change |
 | --- | --- |
-| `src/domain/buildContentStep/` | The step: the due rule, the code filter, the caps, the rules of the two gates and the publish rule. It yields `ListStoreReader`, `ParseStoreReader`, `OcrStoreReader`, `ContentStoreReader`, `ContentStoreWriter`, `JudgmentClient`, `ArticleWriter`, `ReviewBoard` and `SiteStarter` |
+| `src/domain/buildContentStep/` | The step: the due rule, the code filter, the caps, the rules of the two gates and the publish rule. It yields `ListStoreReader`, `ParseStoreReader`, `OcrStoreReader`, `ContentStoreReader`, `ContentStoreWriter`, `JudgmentClient`, `FactFinder`, `ArticleWriter`, `ReviewBoard` and `SiteStarter` |
 | `src/domain/buildGateIssue/` | Pure code: the title, the description, the labels and the place of each issue, for a section, a story and a candidate. It also makes the table of approval rates, and it takes every image out of a text. It also makes the slug of a candidate from its headline |
 | `src/domain/readApprovalRates/` | Pure code: the rows of `temporary_writer_processes` and of `articles` give the decided count, the chosen count and the approval rate of each process, past and present. The report tool calls it too |
 | `src/domain/buildSectionParts/` | Pure code: it cuts the text of a large section into parts, at the ends of paragraphs |
 | `src/domain/buildSectionState/` | Pure code: the state and the questions for one part |
 | `src/domain/readNewsValue/` | Pure code: the answers and the weights give the news value of a section. It also names each limit that the section does not pass. The report tool calls it too |
 | `src/domain/buildArticlePrompt/` | Pure code: the parts of each writer request, from the source, the house style and the examples |
-| `src/domain/readArticleFaults/` | Pure code: the code checks of a draft against its source. The step also runs it on a text that a person changed in Linear. It also holds the edit check and the slug check of an approval |
+| `src/domain/readArticleFaults/` | Pure code: the code checks of a draft against its source. The step also runs it on a text that a person changed in Linear |
 | `src/infrastructure/createContentStore/` | `ContentStoreReader` and `ContentStoreWriter`. It makes the five tables and the three indexes at the start of a run. It reads and saves them through `RowSaver`, and it deletes the old answer rows and gate rows. It reads and saves the part files and the article files through `FileBucket`. It also makes the hash of the question texts for the run report, and the id of each submission and of each issue, because domain code names no host runtime |
 | `src/infrastructure/createReviewBoard/` | The `ReviewBoard` tag. It is the client for Linear. It signs in, reads the ids of the team, the statuses and the labels, makes issues, sets a status, writes a comment, reads issues and archives an issue. It sends a request again after a busy reply. A test runs it against a real local server |
 | `src/infrastructure/createJudgmentClient/` | The `JudgmentClient` tag, as the old judge step had it. It sends one request to Jev, and sends it again after a busy reply. A refusal for size is its own result, and not a failure. A test runs it against a real local server |
-| `src/infrastructure/createArticleWriter/` | The `ArticleWriter` tag. It sends one request to the LLM and gives back the reply. The order of the requests is domain code. See section 9.6 for the client |
+| `src/infrastructure/createFactFinder/` | The `FactFinder` tag. It sends the facts request to Anthropic, with citations on, and gives back the fact list. See section 9.6 for the client |
+| `src/infrastructure/createArticleWriter/` | The `ArticleWriter` tag. It sends one request to OpenAI and gives back the reply. The order of the requests is domain code. See section 9.6 for the client |
 | `src/infrastructure/createSiteStarter/` | The `SiteStarter` tag. It sends the start call. A test runs it against a real local server |
 | `src/infrastructure/createOcrStore/` | One new reader method that reads the text of a `scan_sections/` file. `ParseStoreReader.readSectionText` does this today for the other folder. The improve step design needs the same method |
-| `src/infrastructure/createPipelineConfig/` | `content` joins `RunStepSchema`. The parts `jev`, `writer`, `linear` and `content`, and the four secrets. It refuses a list of processes with no entry, with more than two entries, or with one name two times |
+| `src/infrastructure/createPipelineConfig/` | `content` joins `RunStepSchema`. The parts `jev`, `writer`, `linear` and `content`, and the five secrets. It refuses a list of processes with no entry, with more than two entries, or with one name two times |
 | `src/infrastructure/createRunContext/` | A run id for `content` |
 | `src/domain/runSteps/` | The new tags and config parts join `StepNeeds` |
 | `index.ts` | `buildContentStep` at the end of `allSteps`, and the five new layers |
@@ -3492,7 +3729,7 @@ Following the pipeline's `AGENTS.md`:
 | `test/` | A test for each new maker at the mirrored path, with coverage of 100% |
 | `README.md`, `AGENTS.md` | The new step. The new store. `createContentStore` joins the makers that may yield `FileBucket` |
 | `apps/site` | `publish.yml`, the read of `articles`, and the article pages. Its own change, on a branch with the same name |
-| `apps/gate`, a new app | The receiver of section 10.10. It is a Cloudflare Worker with one address, a binding to the `govbase` database, and one secret. It tests the signature of each message of Linear, and sets the decision of a person on a row of `temporary_section_gates` or `articles`. It has its own `AGENTS.md`, `README.md`, `Makefile`, tests and deploy, as the workspace rules say for a new app. It holds no code of the pipeline. The name is a proposal. See decision 24 |
+| `apps/gate`, a new app | The receiver of section 10.10. It is a Cloudflare Worker with one address, a binding to the `govbase` database, a binding to the bucket, and three secrets. It tests the signature of each message of Linear, and sets the decision of a person on a row of `temporary_section_gates` or `articles`. For an approval of a candidate, it first runs the edit check and the slug check. When one fails, it sets the issue back to `Waiting` in Linear, and writes a comment with the reason. It has its own `AGENTS.md`, `README.md`, `Makefile`, tests and deploy, as the workspace rules say for a new app. It holds no code of the pipeline. The name is a proposal. See decision 24 |
 
 The step is the last step of the chain:
 
@@ -3531,12 +3768,13 @@ for the same section again.
 | `Content judge failed: <documentId>: <reason>` | A Jev request still fails after its tries, or a reply does not have the answers. A refusal for size is not a failure: see section 5.7 | The paper is not saved. It stays due until the next parse or OCR run |
 | `Content save failed: <documentId>: <reason>` | The rows of one paper or one article were not saved | The paper stays due until the next parse or OCR run. The section stays due |
 | `Content write failed: <documentId>: <position>: <reason>` | An LLM request still fails after its tries | No row is saved. The next run tries the section again while it is due for the writer |
-| `Content start failed: <status>: <reason>` | GitHub did not take the start call | The articles keep an empty `publish_run_id`. The next run sends the call again |
+| `Content start failed: <status>: <reason>` | GitHub did not take the start call | The articles keep an empty `publish_run_id`, so no build shows them. The next run sends the call again |
 | `Content board failed: <what>: <reason>` | Linear did not take a request after its tries, or a name of the config is not in Linear | The state in the store does not change. The next run tries again. A section or a story with no issue waits, and no person can review it until the issue is made |
 | `Content review lost: <issue id>` | A run found a status in Linear that the row does not have | The step sets the row from Linear. See section 10.10 |
 
 The receiver is another app, and it has its own log. It logs each
-message that it refuses, with the reason, and each save that fails.
+message that it refuses and each approval that it refuses, with the
+reason. It logs each save and each call to Linear that fails.
 When a save fails, it does not answer 200, so Linear sends the message
 again.
 
@@ -3610,13 +3848,13 @@ table uses two cases: 90 papers a day and 1,100 papers a day.
 | --- | --- | --- |
 | Jev, the judge | 2.55 requests and 13,500 input tokens for each paper, in the sandbox test with parts | $0.00057 for a paper. So $0.05 to $0.63 a day. |
 | Jev, the check of a draft | About 28,000 input tokens for each candidate, for three checks | About $0.001 for a candidate |
-| The writer | Three or four requests for each candidate. Each process writes one candidate for each section | About $0.10 to $0.60 for a candidate, by model and by the size of the source. See section 9.7. With the two processes of the proposal and the cap of 20 sections, about $6 to $9 a run. With two processes of the most costly model, about $24 a run |
+| The writer | One facts request for each section, to Anthropic. Two or three requests for each candidate, to OpenAI. Each process writes one candidate for each section | About $0.07 for a fact list, and $0.04 to $0.50 for a candidate, by model and by the size of the source. See section 9.7. With the proposal and the cap of 20 sections, about $4 to $5 a run. With the most costly model of each provider, about $23 a run |
 | Linear | One issue for each section at the section gate. For each story, one issue and one more for each candidate | $0 on the Free plan, which holds 250 issues. $10 for each user for each month on the Basic plan, billed for a year. See section 10.10 |
 | The receiver | One short request for each change that Linear reports | Small. Cloudflare's price page was not read for this |
 | D1 reads | The rows of the papers with a meeting inside the meeting window. About 5 submissions and 36 answer rows for each paper | $0.001 for each million rows read, after the 25 billion rows a month that the Workers Paid plan includes. The count of a run was not measured |
 | D1 writes | For each paper: about 5 submissions and 36 answer rows. D1 counts one more written row for each index that a write touches. So a paper is about 127 written rows when it is saved, and about 107 more when its answers are deleted. For each section at the gate and each candidate: one row. A decision of a person changes one row | $1.00 for each million rows written, after the 50 million a month that the Workers Paid plan includes. A month of papers is about 0.6 to 7.7 million written rows, which is inside the included count |
 | D1 storage | About 10,300 bytes for a paper while its answers are kept, and 1,600 bytes after that. See section 6.4 | $0.75 for each GB in a month, after the 5 GB that the Workers Paid plan includes. With the value 90, the two tables hold about 0.1 to 1.5 GB after one year |
-| R2 | About 2.5 reads for each paper. One write for each part of a cut section: 986 parts for the 2,542 sample papers. One write for each written section, and three for each candidate | Less than one cent a day |
+| R2 | About 2.5 reads for each paper. One write for each part of a cut section: 986 parts for the 2,542 sample papers. Two writes for each written section, and two for each candidate | Less than one cent a day |
 | Runner minutes | About 10 to 15 minutes for one build and publish | $0.006 for a Linux minute, on GitHub's price page of 25 November 2026. So less than 10 cents for a build, after the minutes that the plan includes |
 | The host | Not chosen | Not known |
 
@@ -3659,11 +3897,14 @@ article is public.
 | Secret | Used by | Where it is kept | Access it gives |
 | --- | --- | --- | --- |
 | `secrets.jev.apiKey` | The judge, and the Jev checks of a draft | The pipeline's config secret | Calls to Jev |
-| `secrets.writer.apiKey` | The writer | The pipeline's config secret | Calls to the LLM |
+| `secrets.writer.apiKey` | The draft request and the edit request. It is an API key of an OpenAI platform account | The pipeline's config secret | Calls to OpenAI's API |
+| `secrets.writer.factsApiKey` | The facts request. It is an API key of Anthropic | The pipeline's config secret | Calls to Anthropic's API |
 | `secrets.content.siteToken` | The start call | The pipeline's config secret | Start a workflow in `site`. Nothing else |
 | `secrets.linear.clientId` and `secrets.linear.clientSecret` | The requests of the step to Linear | The pipeline's config secret | Read and make issues and comments as the application `Govbase`. The owner limits the application to the team of the gates |
 | The signing secret of the webhook | The receiver | A secret of the receiver's Worker | It proves that a message is from Linear. It gives no access to Linear |
 | The binding to the `govbase` database | The receiver | The config of the receiver's Worker | Read and write the database. The code changes rows of `temporary_section_gates` and `articles` only, and only the columns of section 10.10 |
+| The sign-in values of the Linear application | The receiver | Secrets of the receiver's Worker | Set a status and write a comment as the application `Govbase` |
+| The binding to the bucket | The receiver | The config of the receiver's Worker | Read the bucket. The code reads `draft.md` files only |
 | D1 read token and R2 read keys | The publish workflow | `site` Actions secrets | Read the `govbase` database and bucket. No write |
 | The key of the host | The publish workflow | `site` Actions secrets | Publish the site |
 
@@ -3706,7 +3947,7 @@ from the local computer, and that all such requests go through the
 browser or the relay service. This design makes no such request from
 any place:
 
-- The step reads D1 and R2. It calls Jev, the LLM provider, Linear
+- The step reads D1 and R2. It calls Jev, Anthropic, OpenAI, Linear
   and GitHub. None of them is a source.
 - The writer has no tool, so it cannot open a link that a paper
   holds.
@@ -3861,7 +4102,7 @@ Words used in this section: none.
 | Only three store makers yield `FileBucket` | Pipeline `AGENTS.md` | `createContentStore` is one more. The rule text changes with the code |
 | A step reads only the stores of earlier steps, through their readers | Pipeline `AGENTS.md` | The step reads the list, parse and OCR stores through their readers. The structure test gets the new step |
 | Steps hand work to each other only through their stores | Pipeline `AGENTS.md` | The parts of this step do the same with each other. The receiver does the same: it saves a review, and the step reads it in a later run. See sections 2 and 10.10 |
-| A new app gets its own repository, `AGENTS.md`, `README.md` and `Makefile`. No code is imported across apps | Workspace `AGENTS.md`, rule 4 and "Adding an app" | The receiver is a new app. It holds no code of the pipeline. It knows two tables, `temporary_section_gates` and `articles`, and the form of a message of Linear |
+| A new app gets its own repository, `AGENTS.md`, `README.md` and `Makefile`. No code is imported across apps | Workspace `AGENTS.md`, rule 4 and "Adding an app" | The receiver is a new app. It holds no code of the pipeline. It knows two tables, `temporary_section_gates` and `articles`, and the form of a message of Linear. It has its own code for the edit check and the slug check |
 | A value that an operator can change is config. No banned word in a string of `src/` | Pipeline `AGENTS.md` | The question texts and the house style are config. See decision 7 |
 | No request to a source from the local computer | Workspace `.claude/AGENTS.md` | No part makes such a request. See section 16.3 |
 | One `README.md` in each app, and no other documentation | Workspace `AGENTS.md`, rule 8 | The house style and the prompts are config, not markdown files. Both READMEs get the new parts |
@@ -3942,10 +4183,11 @@ Words used in this section: none.
 13. **Each publish is a full build.** It takes minutes and sends
     every page again. `docs/site-hosting-limits-and-r2.md` shows that
     this does not hold at a far larger size.
-14. **Services change fast.** The facts on models, prices and
-    fine-tuning were read on 25 November 2026. One example: OpenAI's
-    fine-tuning closes in December 2026 and January 2027. Read the
-    pages again before the build.
+14. **Services change fast.** The facts on OpenAI's models and prices
+    were read on 1 December 2026. The facts on Anthropic's models and
+    on fine-tuning were read on 25 November 2026. One example:
+    OpenAI's fine-tuning closes in December 2026 and January 2027.
+    Read the pages again before the build.
 15. **Tokens and keys expire or run out of credit.** The alarms of
     section 14 fire when the start call or the Jev requests fail.
 16. **All tasks and tools share one D1 call limit**, 1,200 calls in
@@ -4038,12 +4280,23 @@ Words used in this section: none.
     OCR run again, and their sections can come back to the section
     gate. A drop of `temporary_writer_processes` loses the
     descriptions of past processes. See section 6.4.
-38. **An approval is in the store before the step checks it.** The
-    receiver sets `approved` at once. The step runs the checks of an
-    approval in its next run. A build that reads the store between
-    the two takes the row as approved, with the text of the draft. So
-    a refused approval can be on the site for a short time. See
-    decision 43.
+38. **A build can leave out an article for a time.** The site reads
+    a row only when it is `approved` and has a `publish_run_id`. The
+    receiver empties that value when a person changes the text of a
+    published article. A build before the next content run then
+    leaves the article out. With no token for the start call, no
+    article gets the value, so no build shows a new article. See
+    section 11.2.
+39. **The receiver is needed for each approval of an article.** When
+    the receiver is down, no approval passes. The step sets each such
+    issue back, and asks the person to approve again.
+40. **The writer needs two providers.** The facts request goes to
+    Anthropic, and the writing requests go to OpenAI. So there are two
+    keys and two bills, and the text of a section goes to two
+    companies. When one of the two is down, no candidate is written.
+41. **Both candidates share one fact list.** A fact that the list has
+    wrong, or does not have, is wrong or absent for both processes.
+    The checks of section 9.4 compare each draft with the source.
 
 ## 19. Order of work
 
@@ -4158,9 +4411,9 @@ file inside the bucket. This was not tested.
 
 Words used in this section: none.
 
-Decisions 2, 6, 14, 21, 22, 30, 33, 39, 41 and 42 are decided. Their rows stay in
-the table, so that the numbers of the other decisions do not change.
-The 33 other decisions are open.
+Decisions 2, 6, 14, 21, 22, 30, 33, 39, 41, 42 and 43 are decided.
+Their rows stay in the table, so that the numbers of the other
+decisions do not change. The 33 other decisions are open.
 
 | # | Decision | Proposal |
 | --- | --- | --- |
@@ -4175,7 +4428,7 @@ The 33 other decisions are open.
 | 9 | One article for each paper | Yes, with `content.mostArticlesForEachPaper` at 1. The writer gets one section and the other headings of the paper, and no text of another section. See section 7.1 |
 | 10 | The host of the site, and the publish workflow | The owner chooses the host. `docs/site-hosting-limits-and-r2.md` has the facts. The workflow is as in section 11.4 |
 | 11 | Where the articles are on the site | One page for each article under its council, such as `/public-data/<nation>/councils/<council>/articles/<slug>/`. A list on the council page, and one list for the UK |
-| 12 | The processes at the start, and how they are paid for | An A/B test of two processes with one API key. Process A is `opus-high`, with `claude-opus-5-5`. Process B is `sonnet-high`, with `claude-sonnet-5-5`. Process A writes alone when the article gate is bypassed. The approval rates of section 9.8 compare them. The other choice is one process at the start, which costs less and gives no comparison |
+| 12 | The models at the start, and how they are paid for | The owner decided on 1 December 2026 that OpenAI's models write the article, and that a model of Anthropic makes the fact list. The rest is a proposal. The facts request uses `claude-opus-5-5`, one time for each section, with an Anthropic API key. `claude-sonnet-5-5` is the other choice for it, at half the price. The writing is an A/B test of two processes with one OpenAI API key. Process A is `sol-high`, with `gpt-6.2-sol`. Process B is `terra-high`, with `gpt-6.1-terra`. Process A writes alone when the article gate is bypassed. The approval rates of section 9.8 compare them. One other choice is `gpt-6.2-astra` as process A. It is OpenAI's most capable model, and it costs four times as much as Sol. One more choice is one process at the start, which costs less and gives no comparison |
 | 13 | The house style: the voice, the lengths and the banned phrases | The starter of section 22, which the owner rewrites. The examples come only from published articles |
 | 14 | The tools for the two gates | Decided on 1 December 2026: Linear. Each thing that waits at a gate is one issue, and a change of its status is the decision. The state stays in the store, and a webhook of Linear changes it. Decisions 24 to 29 are the open points of this choice |
 | 15 | The values of the two gates: `person` as the default for both, 30 sections in a batch, 40 waiting stories, and the rule for each bypass | As in sections 10.2, 10.6 and 10.9 |
@@ -4183,11 +4436,11 @@ The 33 other decisions are open.
 | 17 | A legal check before the first article is public: defamation, data protection, copyright and the EU AI Act | Ask a lawyer |
 | 18 | How often the content step runs alone | On its own schedule, set outside the code, so that an approval is live within about an hour in the working day. The webhook saves a decision at once, but only a run acts on it. A later choice is that the receiver starts the content job after a review. Then the receiver needs a key for the cloud project |
 | 19 | A build of the site when there are new meetings and no new article | By hand, as today. It is not part of this design |
-| 20 | Setup that only the owner can do: the Jev key, the LLM key, the GitHub token, the secrets of the `site` repository, and the host account. In Linear: the team, the statuses, the labels, the application and the webhook. For the receiver: its repository, its deploy and its secret | The owner does each one when its step of section 19 needs it |
+| 20 | Setup that only the owner can do: the Jev key, the OpenAI API key, the Anthropic API key, the GitHub token, the secrets of the `site` repository, and the host account. In Linear: the team, the statuses, the labels, the application and the webhook. For the receiver: its repository, its deploy and its secret | The owner does each one when its step of section 19 needs it |
 | 21 | One name for the scan table and its folder | Decided on 1 December 2026: the folder is `scan_sections/`, the name of its table. No table gets a new name |
 | 22 | The stored section files under the old folder names | Decided on 1 December 2026: copy each file to its new key with a bucket tool, then delete the old files |
 | 23 | With the section gate in use, no limit stops a section. This covers the safety limits | Yes, as the owner said: percentages only while the gate is in use. The issue shows each warning, and the checks of the draft still run. The other choice is to keep the safety limits as a stop in both modes |
-| 24 | Where the receiver runs, and its name | A new app `gate`, a Cloudflare Worker with a binding to the `govbase` database. The other choices are a new address in the MCP server, or a service in the cloud project of the pipeline. See section 10.7 |
+| 24 | Where the receiver runs, and its name | A new app `gate`, a Cloudflare Worker with a binding to the `govbase` database and to the bucket. The other choices are a new address in the MCP server, or a service in the cloud project of the pipeline. See section 10.7 |
 | 25 | How the step signs in to Linear | An application with the name `Govbase`, with a client credentials token. Then Linear shows the application as the maker of each issue, and the receiver can tell a change of the step from a change of a person. The other choice is a personal API key of the owner, limited to the team of the gates |
 | 26 | The team, the statuses and the labels in Linear | One team, `Content` with the key `CON`. Four statuses: `Waiting`, `Approved`, `Rejected` and `Expired`. Three labels: `Section`, `Article` and `Sample`. See section 10.10 |
 | 27 | The plan of Linear, and when the step archives an issue | The Free plan for the first test, with the section gate and one process. The Basic plan when an A/B test brings the count of issues near 250. The step archives an issue 7 days after its last status |
@@ -4204,9 +4457,10 @@ The 33 other decisions are open.
 | 38 | What the step deletes, and when | The step deletes the answer rows and the gate row of a submission `content.keepAnswersInDays` days after the run that judged it. The first value is 90. A lifecycle rule of R2 deletes the part files after the same count of days. The step keeps every submission, every row of `articles` and every article file. The other choices: a delete by hand with a store tool, or a delete of old submissions too. See section 6.4 |
 | 39 | The table that the site reads | Decided on 1 December 2026: the site reads `articles`, and no other table of the step. `articles` depends on no other table, so it has no foreign key. The four other tables are working tables. Their names start with `temporary_`, and a drop of them changes nothing on the site |
 | 40 | Which step makes the five tables | The content step, at the start of each run. The pipeline rule says that a list run makes every table, so its text gets an exception. The other choice is the list run. Then a dropped table is back only after the next list run, and the list store holds the tables of the content step |
-| 41 | An approval with no change | Decided on 1 December 2026: the step compares the draft with the approved text in three parts, the slug, the header and the body. When all three are the same, it refuses the approval and sets the candidate back to waiting. See section 10.5 |
-| 42 | Where the slug comes from | Decided on 1 December 2026: the step makes the slug of each candidate, checks that no other article has it, and shows it in Linear. A person can change it or keep it. The proposal for the detail: the step adds a number to a slug that is taken, it refuses an approval with a slug that another article has, and a candidate that is rejected or expired loses its slug |
-| 43 | A build that reads an approval before the step has checked it | Not decided. The proposal: the site reads only the approved rows that have a `publish_run_id`, and the step sets that value only when the checks of an approval pass. Open with it: what the site shows while a person changes the text of a published article, because the receiver empties `publish_run_id` then |
+| 41 | An approval with no change | Decided on 1 December 2026: a check compares the draft with the approved text in three parts, the slug, the header and the body. When all three are the same, the approval is refused. The receiver runs the check when the approval arrives. It sets the issue in Linear back to `Waiting`, and writes a comment with the reason. See section 10.5 |
+| 42 | Where the slug comes from | Decided on 1 December 2026: the step makes the slug of each candidate, checks if another article has it, and shows it in Linear. A person can change it or keep it. The step adds no number to a taken slug: an approval with a taken slug is refused, as in decision 41 |
+| 43 | A build that reads an approval before the code checks ran | Decided on 1 December 2026: the site reads only the approved rows that have a `publish_run_id`. The step saves that value in the publish part, after the code checks pass and GitHub accepts the start call. So no build publishes a text before its code checks. Until the step has checked a changed text of a published article, a build leaves that article out |
+| 44 | What the receiver checks, and what stays with the step | The receiver runs the edit check and the slug check. The code checks of section 9.4 stay in the step, so a fault there is found in the next run. The receiver signs in to Linear as the application `Govbase`, and reads `draft.md` from the bucket. When an approval did not reach the receiver, the step sets the issue back and asks the person to approve again. The other choice is that the receiver runs the code checks too. Then it needs the source, the house style and its own copy of that code |
 
 ## 21. How the numbers were made
 
@@ -4309,23 +4563,37 @@ lifecycle rules of R2. Claude did not open them again:
 - <https://developers.cloudflare.com/r2/buckets/object-lifecycles/>
 - <https://www.sqlite.org/lang_droptable.html>
 
+Two research agents read these pages of OpenAI for Claude on
+1 December 2026, for the models, the prices and the client of the
+writer. Claude did not open them again:
+
+- <https://developers.openai.com/api/docs/models>
+- <https://developers.openai.com/api/docs/pricing>
+- <https://developers.openai.com/api/docs/guides/structured-outputs>
+- <https://developers.openai.com/api/docs/guides/reasoning>
+- <https://developers.openai.com/api/docs/guides/prompt-caching>
+- <https://developers.openai.com/api/docs/guides/batch>
+- <https://developers.openai.com/api/docs/guides/your-data>
+- <https://developers.openai.com/api/docs/guides/prompt-engineering>
+- <https://developers.openai.com/api/docs/guides/file-inputs>
+- <https://developers.openai.com/api/docs/guides/tools-file-search>
+- <https://developers.openai.com/api/docs/guides/tools-skills>
+- <https://raw.githubusercontent.com/openai/openai-node/master/README.md>
+
 Anthropic and Claude:
 
 - <https://platform.claude.com/docs/en/models/overview>
 - <https://platform.claude.com/docs/en/about-claude/pricing>
 - <https://platform.claude.com/docs/en/build-with-claude/batch-processing>
-- <https://platform.claude.com/docs/en/build-with-claude/prompt-caching>
 - <https://platform.claude.com/docs/en/build-with-claude/structured-outputs>
 - <https://platform.claude.com/docs/en/build-with-claude/citations>
 - <https://platform.claude.com/docs/en/build-with-claude/thinking>
 - <https://platform.claude.com/docs/en/build-with-claude/effort>
 - <https://platform.claude.com/docs/en/api/migration-2026-10-21>
-- <https://platform.claude.com/docs/en/build-with-claude/skills-guide>
 - <https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview>
 - <https://code.claude.com/docs/en/agent-sdk/skills.md>
 - <https://code.claude.com/docs/en/headless.md>
 - <https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices>
-- <https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2>
 - <https://www.anthropic.com/research/building-effective-agents>
 - <https://www.anthropic.com/legal/commercial-terms>
 - <https://platform.claude.com/docs/en/manage-claude/api-and-data-retention>
@@ -4423,10 +4691,21 @@ These points were looked for and not found, or not read:
 - The unit of Google's price for tuning, which its page prints as
   "per 1,000 count".
 - The exact name of the GitHub token permission for the start call.
+- How long the publish workflow needs before it reads the store. The
+  design needs that time to be longer than one save to D1. See
+  section 11.2.
 - One deletion time for API data at Anthropic. Two of its pages
   differ.
-- If JSON output works inside Anthropic's batch API. The batch page
-  does not say.
+- If JSON output with a schema works inside OpenAI's Batch API. It
+  was not checked.
+- A feature of OpenAI's API that ties a statement to a span of a text
+  in the prompt. None was found. The guide to its web search tool and
+  the full list of its pages were not read.
+- The default of the setting `store` of the Responses API.
+- Which values of `reasoning.effort` GPT-6.2 Sol and GPT-6.1 Terra
+  take. The page says that the values depend on the model.
+- That a ChatGPT plan does not pay for the API. No page was read for
+  it.
 - That a bucket tool can copy the section files inside the R2 bucket,
   for the change of section 19.1. It was not tested.
 - How many section files the bucket holds.
@@ -4456,7 +4735,10 @@ of section 19, before the gates are built:
 - The fields of the webhook message for an issue. The page says that
   the data has the form of the issue in the API. It prints an example
   for a comment only. The receiver needs the kind of the status, the
-  names of the labels and the kind of the maker.
+  names of the labels and the kind of the maker. For a candidate, it
+  also needs the description.
+- If a Worker can make its calls to Linear after it has answered a
+  message. Cloudflare's page was not read for this.
 - Which value the maker of a message has for a person, for an
   application and for an integration. The example shows `user`.
 - That Linear takes an id that the step made from a hash, and which
