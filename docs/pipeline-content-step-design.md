@@ -4981,8 +4981,8 @@ These points were looked for and not found, or not read:
   1 December 2026 as a fourth type. Its page was not read, and this
   design does not use it.
 
-These points about Linear were not found on the pages, or not tested.
-No request was sent to Linear with an account. Test each one in step 2
+These points were not found on the pages, or not tested. Section 21.3
+has the points about Linear that were tested. Test the others in step 2
 of section 19, before the gates are built:
 
 - The fields of the webhook message for an issue. The page says that
@@ -4999,35 +4999,67 @@ of section 19, before the gates are built:
   seconds.
 - Which value the maker of a message has for a person, for an
   application and for an integration. The example shows `user`.
-- That Linear takes an id that a step made from a hash, and which
-  error it gives for an id that is in use.
-- That a description comes back from Linear as the same markdown,
-  when no person changed it.
-- That the API of Linear can list issues by the time of their last
-  change. The content step needs this to archive old issues.
-- The largest size of a title, a description and a comment. A long
-  section can be too large for one description.
 - If an archived issue counts for the limit of the Free plan. One
   sentence on the page for startups says no.
 - If the API still makes issues when a Free workspace is over its
   limit.
 - If an application counts as a paid user.
-- Who can make an application: an admin only, or each member.
+- Who can make an application: an admin only, or each member. A
+  personal API key cannot make one through the API: Linear asks for
+  the scope `oauth:create`.
 - Which scopes the token needs to set a status and to archive an
   issue. The page names `read`, `write`, `issues:create` and
   `comments:create`.
-- The times that a team can choose for Linear's own archive of closed
-  issues, and the default.
 - Which message Linear sends when the content step archives an issue.
-- If Linear changes the status of a parent or of a sub-issue by
-  itself, with the settings that a new team has.
 - How the owner learns that Linear switched a webhook off.
-- The largest size of one page of a list.
 - How to keep the AI features of Linear away from one team.
 - Where Linear keeps its data.
 - The price of Cloudflare Workers for the receiver.
 - The page on issue statuses, `linear.app/docs/configuring-workflows`,
   gave an error. The kinds of a status are from the API.
+
+### 21.3 Tested in Linear
+
+Claude set up Linear for the owner on 2 December 2026, through
+Linear's GraphQL API, with a personal API key of the owner. The
+owner's workspace is `govbase`.
+
+What was set up:
+
+- The team `Content`, with the key `CON`.
+- Six statuses: `Waiting` (unstarted, the first status of a new
+  issue), `Approved` and `Written` (completed), `Rejected`, `Not
+  written` and `Expired` (canceled).
+- The two labels `Section` and `Article`, for the team.
+- Two shared views: `Sections that wait` and `Articles that wait`.
+
+What was not set up, and why:
+
+- **The application `Govbase`.** The API answered that the key needs
+  the scope `oauth:create`. The owner makes it by hand in the
+  settings of Linear, with client credentials turned on.
+- **The webhook.** It needs the public address of the receiver, and
+  the receiver is not built. The API can set the signing secret of a
+  webhook, with the field `secret`, or Linear makes one. The owner
+  adds each secret, so the owner copies it into the receiver.
+- **Three statuses stay in the team: `Backlog`, `In Progress` and
+  `Duplicate`.** Linear refuses to archive the last status of a kind,
+  and `Duplicate` is a status that Linear keeps. No step uses them.
+
+What the tests found. Claude made test issues in the team, and
+deleted them after the tests:
+
+| Point | Result |
+| --- | --- |
+| An id from a hash | Linear takes an id in the form of a UUID of version 4, made from a hash. A second issue with the same id is refused with the code `INPUT_ERROR` and the text `Entity Issue with id <id> already exists.` |
+| The markdown of a description | It comes back almost the same. Linear changed one thing: the address of a link, `(https://…)`, came back as `(<https://…>)`. The edit check compares words, so this is not a change of a person. The test text had no list and no table |
+| A list by the time of the last change | Yes. The filter `updatedAt` takes `lt` and `gt`, with a time or a duration such as `-P7D`, and the list can be in the order `updatedAt` |
+| The largest title | 512 characters |
+| The largest description | 250,000 characters. A section of 24,000 tokens is about 100,000 characters, so it fits |
+| The largest comment | 50,000 characters worked. A comment of 200,000 characters did not get a full answer, so its limit is not known |
+| A parent and its sub-issues | With the settings of a new team, Linear did not change the parent when one sub-issue was `Approved`, nor when both sub-issues were closed. So the write step sets the status of the story itself, as section 10.5 says |
+| The largest page of a list | 250 entries |
+| Linear's own archive of closed issues | A team can choose 1, 3, 6, 9 or 12 months. A new team has 6. A new team also closes an issue with no change for 6 months. The content step archives after 7 days, so these do not act first |
 
 ## 22. Draft texts
 
