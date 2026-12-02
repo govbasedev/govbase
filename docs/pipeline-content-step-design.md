@@ -1,21 +1,22 @@
 # Content step: design and scope
 
 Status: draft for the owner. First written on 25 November 2026, and
-last changed on 1 December 2026. Nothing in this document is built.
+last changed on 2 December 2026. Nothing in this document is built.
 The tables in it are proposals, unless a section says that the owner
 decided them: the owner chooses every table and column.
 
-This document designs a new pipeline step, named `content`. The step
-runs after the parse and OCR steps. It finds the new sections of new
-papers. It sends each section to Jev with a fixed set of questions.
-Code turns the answers into one percentage for each section: its news
-value. A person reads the sections with the highest news value, and
-approves the ones that are worth an article, unless config turns this
-off. One or two LLM writers each write an article about each approved
-section. A person chooses the better one, edits it and approves it,
-unless config turns this off. A person does both reviews in Linear, a
-tool for tracking work. Then the step starts a new build and publish
-of the site.
+This document designs three new pipeline steps: `content`, `write`
+and `publish`. They run after the parse and OCR steps, in that order.
+The content step finds the new sections of new papers. It sends each
+section to Jev with a fixed set of questions. Code turns the answers
+into one percentage for each section: its news value. A person reads
+the sections with the highest news value, and approves the ones that
+are worth an article, unless config turns this off. The write step
+starts when a person approves a section. One or two LLM writers each
+write an article about the section. A person chooses the better one,
+edits it and approves it, unless config turns this off. A person does
+both reviews in Linear, a tool for tracking work. Then the publish
+step starts a new build and publish of the site.
 
 One change must come before this design: new names for the two folders
 that hold the section files. Section 19.1 has that change.
@@ -27,7 +28,8 @@ This document is long. To get the main points, read these parts first:
 | Section 2 | The design in one page |
 | Section 3 | The order of events, as a diagram |
 | Section 4.2 | The two tables that the step saves its judgments in |
-| Section 6.4 | Which tables the owner can drop, and what the step deletes |
+| Section 6.3 | The three steps, and what one run of each one does |
+| Section 6.4 | Which tables the owner can drop, and what the content step deletes |
 | Section 8.2 | The ten approaches for the LLM, in one table |
 | Section 9.8 | More than one writer for a section, and the approval rate of each one |
 | Sections 10.1 and 10.2 | The two human gates, and the config value that bypasses each one |
@@ -135,7 +137,7 @@ The owner asked for this. The list holds the request as it is on
 20. When an article is published, the other working data of the step
     can be deleted after a time.
 21. A table that the site reads depends on no other table. So
-    `articles` has no foreign key. It holds the content run that
+    `articles` has no foreign key. It holds the write run that
     wrote each row, as a plain value. The four other tables are
     working tables. Their names start with `temporary_`, and a drop
     of them changes nothing on the site.
@@ -165,6 +167,18 @@ The owner asked for this. The list holds the request as it is on
     fact list, because Anthropic's API ties each fact to the words of
     the source. The models of ChatGPT write the article. They are
     OpenAI's models, and the step uses them through OpenAI's API.
+28. Linear has two labels, `Section` and `Article`. They are only for
+    the two lists in Linear, and D1 does not hold them. A sample at
+    the section gate has no mark.
+29. The webhook receiver starts the writer when a person approves a
+    section. The writer does not wait for the next run. When the
+    writer is done, the issue of the section moves to a new status on
+    the board in Linear.
+30. Only build and publish waits for a run. The chain runs the
+    publish step each night, after the content step. It takes the
+    articles that were approved the day before.
+31. Build and publish is a step of its own, apart from the content
+    step.
 
 ## 2. Summary of the design
 
@@ -187,7 +201,7 @@ Words used in this section:
   gate is bypassed.
 - **Draft**: an article that the LLM wrote and that no person has
   approved.
-- **Writer**: the part of the step that calls the LLM.
+- **Writer**: the part of the write step that calls the LLMs.
 - **Process**: one way to make an article: a model, its settings and
   its method. It has a name and a description. The config names one
   or two of them: process A, and process B for an A/B test.
@@ -201,19 +215,33 @@ Words used in this section:
   an issue changes.
 - **Receiver**: the small program at that address. It saves each
   decision of a person in the store. It checks an approval of an
-  article first, and it can set an issue back in Linear.
+  article first, and it can set an issue back in Linear. Then it
+  starts the write step.
 
-The step has six parts. Each part can be built and turned on alone,
-in this order:
+The design has six parts, in three steps. Each part can be built and
+turned on alone, in this order:
 
 | Part | What it does | Runs in | Needs the owner |
 | --- | --- | --- | --- |
 | A. Select | Finds the new sections of new papers | The `content` step | To agree the rule for "new" |
 | B. Judge | Sends each section and its state to Jev. Saves the answers. The benchmark turns them into the news value of the section | The `content` step | To agree the questions and the benchmark, and to add a Jev key |
 | C. Section gate | Holds each section until a person approves it. Config can bypass the gate. Then the limits decide | The `content` step makes one Linear issue for each section. A person sets its status in Linear. The receiver saves the decision in the store | To set up Linear, and to read the sections there |
-| D. Write | Starts one or two processes for each section that passed the section gate. One request to Anthropic makes the fact list of the section. Then each process sends two or three requests to OpenAI, and gives one candidate. Checks each candidate against its source | The `content` step | To agree the house style and the processes, and to add an OpenAI API key and an Anthropic API key |
-| E. Article gate | Holds the candidates of each section until a person approves one of them. Config can bypass the gate | The `content` step makes the Linear issues. A person sets a status in Linear. The receiver checks an approval, and saves the decision in the store | To read the candidates in Linear, to choose one and to edit it |
-| F. Publish | Starts a new build and publish of the site | The `content` step, then GitHub Actions in `site` | To choose the host, and to add one GitHub token |
+| D. Write | Starts one or two processes for each section that passed the section gate. One request to Anthropic makes the fact list of the section. Then each process sends two or three requests to OpenAI, and gives one candidate. Checks each candidate against its source | The `write` step | To agree the house style and the processes, and to add an OpenAI API key and an Anthropic API key |
+| E. Article gate | Holds the candidates of each section until a person approves one of them. Config can bypass the gate | The `write` step makes the Linear issues. A person sets a status in Linear. The receiver checks an approval, and saves the decision in the store | To read the candidates in Linear, to choose one and to edit it |
+| F. Publish | Starts a new build and publish of the site | The `publish` step, then GitHub Actions in `site` | To choose the host, and to add one GitHub token |
+
+The three steps:
+
+| Step | Parts | What starts it |
+| --- | --- | --- |
+| `content` | A, B and C | The chain, after the index step |
+| `write` | D and E | The receiver, some seconds after a decision of a person. Also the chain, after the content step |
+| `publish` | F | The chain, each night, after the content step and the write step. It takes the articles that were approved the day before. The receiver does not start it |
+
+The owner decided three of these points on 2 December 2026: the
+receiver starts the writer, only the publish step starts a build, and
+the publish step runs in the chain each night. Section 6.3 says what
+one run of each step does.
 
 Five choices shape the design:
 
@@ -222,20 +250,22 @@ Five choices shape the design:
    section into one percentage. While the section gate is in use, no
    limit says yes or no: a person does. When the owner trusts the
    benchmark, config bypasses the gate, and limits in the config
-   decide. The step saves each answer of Jev in its own row. So the
-   owner can change the benchmark and see the result with no new call
-   to Jev.
+   decide. The content step saves each answer of Jev in its own row.
+   So the owner can change the benchmark and see the result with no
+   new call to Jev.
 2. **Each part hands its work on through the store.** The judge saves
    answers. The writer starts from saved answers and saved decisions.
    The publish part starts from saved approvals. A run that dies loses
    no work, and no article is paid for two times.
 3. **Each gate is a state in the store, not a wait.** A run never
    waits for a person. A section or a candidate waits in the store. A
-   later run goes on with what a person approved. A person works in
-   Linear, and Linear holds no state that the step depends on: a
-   webhook brings each decision into the store. The section gate
-   holds the sections of the most recent run only. An approval of a
-   person stays, whatever its run.
+   person works in Linear, and Linear holds no state that a step
+   depends on: a webhook brings each decision into the store. The
+   receiver then starts the write step, and that run goes on with what
+   the person approved. Only the build waits: the chain runs the
+   publish step each night. The section gate holds the sections of the
+   most recent content run only. An approval of a person stays,
+   whatever its run.
 4. **An article says only what its source says.** Automatic checks
    compare each draft with its source before a person sees it. The
    writer does not run the checks and cannot change them.
@@ -243,8 +273,8 @@ Five choices shape the design:
    model, the method and the house style are config and data. Section
    8 ranks ten approaches. Two processes can write for the same
    section, as an A/B test. A person sees which process wrote which
-   candidate, and chooses the better one at the article gate. The step
-   keeps the approval rate of every process, past and present. So the
+   candidate, and chooses the better one at the article gate. The store
+   gives the approval rate of every process, past and present. So the
    owner can see which process is the best one, with numbers. Section
    9.8 has the detail. A change of process does not change parts A, B,
    C or F.
@@ -257,7 +287,9 @@ Words used in this section: none.
 sequenceDiagram
     autonumber
     participant Chain as Pipeline chain
-    participant Step as content step
+    participant Content as content step
+    participant Write as write step
+    participant Publish as publish step
     participant D1 as D1 database
     participant R2 as R2 bucket
     participant Jev as Jev
@@ -268,51 +300,58 @@ sequenceDiagram
     participant Owner as Owner
     participant Gh as site on GitHub
 
-    Chain->>Step: run after parse, ocr and index
-    Step->>D1: read the decisions that the receiver saved
-    Step->>D1: read the new papers and their section rows
-    Step->>R2: read the section files
-    Step->>Jev: state and questions, one request for each section
-    Jev-->>Step: a number for each question
-    Step->>D1: save the answers
-    Step->>Step: work out the news value of each section, as a percentage
+    Chain->>Content: run after parse, ocr and index
+    Content->>D1: read the new papers and their section rows
+    Content->>R2: read the section files
+    Content->>Jev: state and questions, one request for each section
+    Jev-->>Content: a number for each question
+    Content->>D1: save the answers
+    Content->>Content: work out the news value of each section, as a percentage
     alt section gate mode is person
-        Step->>Linear: make an issue for each section at the top of the list
-        Step->>D1: save each section as waiting
+        Content->>Linear: make an issue for each section at the top of the list
+        Content->>D1: save each section as waiting
         Owner->>Linear: set the status Approved or Rejected
         Linear->>Receiver: webhook
         Receiver->>D1: save the decision on the row
+        Receiver->>Write: after an approval, start a run
     else section gate mode is none
-        Step->>Step: compare each section with the limits
+        Chain->>Write: run after the content step
+        Write->>Write: compare each section with the limits
     end
     loop each section that passed the section gate, up to the cap
-        Step->>Facts: source, with citations on
-        Facts-->>Step: the fact list
-        Step->>R2: save the source and the fact list
+        Write->>Facts: source, with citations on
+        Facts-->>Write: the fact list
+        Write->>R2: save the source and the fact list
         loop each process, one or two
-            Step->>Llm: fact list, source, house style and examples
-            Llm-->>Step: a candidate
-            Step->>Step: check the candidate against the source
-            Step->>Jev: is each sentence supported by the source
-            Step->>R2: save the candidate
-            Step->>D1: save the article row
+            Write->>Llm: fact list, source, house style and examples
+            Llm-->>Write: a candidate
+            Write->>Write: check the candidate against the source
+            Write->>Jev: is each sentence supported by the source
+            Write->>R2: save the candidate
+            Write->>D1: save the article row
         end
+        Write->>Linear: set the issue of the section to Written
     end
     alt article gate mode is person
-        Step->>Linear: make an issue for the story, and a sub-issue for each candidate
+        Write->>Linear: make an issue for the story, and a sub-issue for each candidate
         Owner->>Linear: edit the chosen candidate, then set it to Approved
         Linear->>Receiver: webhook
         Receiver->>R2: read the draft
         Receiver->>Receiver: edit check and slug check
-        Receiver->>D1: when both pass, set the row to approved
         Receiver->>Linear: when one fails, set the issue back to Waiting, with a comment
+        Receiver->>D1: when both pass, set the row to checking
+        Receiver->>Write: when both pass, start a run
+        Write->>Linear: read the approved text
+        Write->>Write: run the code checks on the approved text
+        Write->>D1: with no fault, set the row to approved
     else article gate mode is none
-        Step->>D1: approve the candidate of process A
+        Write->>D1: approve the candidate of process A
     end
-    Step->>D1: read the approved articles that no build holds
+    Chain->>Publish: each night, run after the content step and the write step
+    Publish->>D1: read the approved articles that no build holds
     opt one article or more
-        Step->>Gh: start the publish workflow
-        Step->>D1: save its run id on those articles
+        Publish->>Gh: start the publish workflow
+        Publish->>D1: save its run id on those articles
         Gh->>D1: read the data, and the approved articles that have a publish run id
         Gh->>R2: read the article files
         Gh->>Gh: build the site, then publish it
@@ -320,16 +359,20 @@ sequenceDiagram
 ```
 
 With a gate mode `person`, the owner's action happens between two
-runs. One run judges the sections, makes their issues and ends. The
-owner approves some of them in Linear, and the receiver saves each
-review. A later run writes their candidates, makes the issues of each
-story and ends. The owner approves one candidate of each story. A
-later run starts the build.
+runs. A content run judges the sections, makes their issues and ends.
+The owner approves some of them in Linear. For each approval, the
+receiver saves the review and starts the write step. That run writes
+the candidates, makes the issues of the story, and sets the issue of
+the section to `Written`. The owner approves one candidate of each
+story. The receiver starts the write step again, and that run checks
+the approved text. The chain of the next night runs the publish step,
+and it starts the build.
 
 ## 4. Part A: which sections are new
 
 Words used in this section:
 
+- **The step**: in this section, the content step.
 - **Due**: a paper is due when the step must work on it in this run.
 - **Current scan**: a scan whose `scans.ok_run_id` is not empty and
   whose `scans.sdk_version` equals `parses.sdk_version`.
@@ -737,6 +780,7 @@ and `off` as true and false.
 
 Words used in this section:
 
+- **The step**: in this section, the content step.
 - **Question**: one thing that Jev must judge, with a fixed form of
   answer.
 - **Noul**: TypeSafe's name for a yes or no question. The answer is
@@ -1081,8 +1125,9 @@ that news value was worth an article.
    sections that the benchmark rates high. It does not show a story
    that the benchmark missed. So one place of each five at the gate
    goes to a sample: a section that the step did not pick by its news
-   value. The samples have the label `Sample` in Linear. They give
-   reviews in the lower bands, such as 40% to 54%, and 20% to 39%.
+   value. Nothing marks a sample, so a person reviews it as any other
+   section. The samples give reviews in the lower bands, such as 40%
+   to 54%, and 20% to 39%.
 4. **Read the report.** A new store tool, `store:read-content-report`,
    prints a table from the saved answers and the saved decisions. It
    only reads. For each band of ten points of news value, it gives the
@@ -1341,7 +1386,8 @@ CREATE TABLE IF NOT EXISTS articles (
   slug TEXT UNIQUE,
   run_id TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN
-    ('waiting', 'approved', 'rejected', 'expired', 'failed', 'withdrawn')),
+    ('waiting', 'checking', 'approved', 'rejected', 'expired', 'failed',
+     'withdrawn')),
   note TEXT NOT NULL,
   prompt TEXT NOT NULL,
   publish_run_id TEXT,
@@ -1354,11 +1400,11 @@ CREATE INDEX IF NOT EXISTS articles_status
 
 | Table | One row is | Saved by | Columns |
 | --- | --- | --- | --- |
-| `temporary_section_submissions` | One part that the step worked on: a section, or one piece of a large section. | The step | `id`, the key that the step makes. `files_id` and `position`, the section as in `sections` at the parse that `parse_run_id` names. `part`, the place of the part in that section, from 0. `run_id`, the content run that saved the row. `parse_run_id`, the paper's `parses.ok_run_id` at that time. See section 4.2. |
-| `temporary_section_answers` | One answer of Jev to one question about one submission. | The step | `submission_id`, the submission that the answer is about. `question`, the id of the question in the config. `question_text`, the instructions of that question as the step sent them. `choice`, the option that Jev chose, for a Choice. `score`, the answer as a percentage from 0 to 100, for a Noul and a Score. `confidence`, how sure Jev is, as a percentage from 0 to 100, for a Score and a Choice. A column that the row does not use is NULL. See sections 4.2 and 5.8. |
-| `temporary_section_gates` | One part that the step sent to the section gate. | The step. The receiver changes `status` when a person decides | `submission_id`, the part. `issue_id`, the id of its issue in Linear. `run_id`, the content run that sent it. `status`, see section 10.3. |
-| `temporary_writer_processes` | One process that wrote one time or more, past or present. | The step | `name`, the name of the process in the config. `description`, the line that says what the process is. `model` and `effort`, the values that it wrote with. `run_id`, the content run in which it wrote for the first time. |
-| `articles` | One candidate: the article of one process for one part, or one try that gave no article. | The step. The receiver changes `status`, `slug`, `note` and `publish_run_id` when a person decides | `files_id`, `position` and `part`, the part it covers, as plain values. `process`, the name of the process that wrote it. `issue_id`, the id of its sub-issue in Linear, empty when it has none. `slug`, its name in a page address, empty until the article is approved. The receiver saves it when the checks of an approval pass. `run_id`, the content run that wrote it. `status`, see section 10.4. `note`, the reason for a `failed`, `rejected` or `withdrawn` status, else an empty text. `prompt`, the instructions that the writer got for this candidate: the house style and the writer's instructions, as the step sent them. It can be very long. It does not hold the source, which is in `source.md`. `publish_run_id`, the content run that asked the site to build with this article, empty until then. The site reads a row only when this value is set. |
+| `temporary_section_submissions` | One part that the content step worked on: a section, or one piece of a large section. | The content step | `id`, the key that the content step makes. `files_id` and `position`, the section as in `sections` at the parse that `parse_run_id` names. `part`, the place of the part in that section, from 0. `run_id`, the content run that saved the row. `parse_run_id`, the paper's `parses.ok_run_id` at that time. See section 4.2. |
+| `temporary_section_answers` | One answer of Jev to one question about one submission. | The content step | `submission_id`, the submission that the answer is about. `question`, the id of the question in the config. `question_text`, the instructions of that question as the content step sent them. `choice`, the option that Jev chose, for a Choice. `score`, the answer as a percentage from 0 to 100, for a Noul and a Score. `confidence`, how sure Jev is, as a percentage from 0 to 100, for a Score and a Choice. A column that the row does not use is NULL. See sections 4.2 and 5.8. |
+| `temporary_section_gates` | One part that the content step sent to the section gate. | The content step. The receiver changes `status` when a person decides | `submission_id`, the part. `issue_id`, the id of its issue in Linear. `run_id`, the content run that sent it. `status`, see section 10.3. |
+| `temporary_writer_processes` | One process that wrote one time or more, past or present. | The write step | `name`, the name of the process in the config. `description`, the line that says what the process is. `model` and `effort`, the values that it wrote with. `run_id`, the write run in which it wrote for the first time. |
+| `articles` | One candidate: the article of one process for one part, or one try that gave no article. | The write step. The receiver changes `status`, `slug` and `note` when a person decides. The publish step saves `publish_run_id` | `files_id`, `position` and `part`, the part it covers, as plain values. `process`, the name of the process that wrote it. `issue_id`, the id of its sub-issue in Linear, empty when it has none. `slug`, its name in a page address, empty until the article is approved. The receiver saves it when the checks of an approval pass. `run_id`, the write run that wrote it. `status`, see section 10.4. `note`, the reason for a `failed`, `rejected` or `withdrawn` status, else an empty text. `prompt`, the instructions that the writer got for this candidate: the house style and the writer's instructions, as the write step sent them. It can be very long. It does not hold the source, which is in `source.md`. `publish_run_id`, the publish run that asked the site to build with this article, empty until then. The site reads a row only when this value is set. |
 
 Notes on the tables:
 
@@ -1380,32 +1426,33 @@ Notes on the tables:
   with no answer row. So does a part that Jev refuses for its size.
 - **A paper that sends nothing to Jev** still has submissions. So it
   is not due again.
-- **A section that the step did not cut** is one part, with the
+- **A section that the content step did not cut** is one part, with the
   number 0.
 - **`temporary_section_gates` holds only the state of the gate.** The
-  reason that a person gave stays in Linear, as a comment. The mark of
-  a sample is the label `Sample` of the issue. The time of a change is
-  in Linear.
+  reason that a person gave stays in Linear, as a comment. The time
+  of a change is in Linear.
 - **Only a section that goes to the section gate gets a row of
-  `temporary_section_gates`.** The step saves the row when it makes
-  the issue. So the step saves nothing for the many sections that no
+  `temporary_section_gates`.** The content step saves the row when it
+  makes the issue. So it saves nothing for the many sections that no
   person reads. With the section gate bypassed, the table gets no new
   row.
-- **Two tables have two savers.** The step saves every row of
-  `temporary_section_gates` and `articles`. The receiver changes a row
-  when a person decides in Linear. It finds the row by `issue_id`. The
+- **Two tables have more than one saver.** The content step saves
+  every row of `temporary_section_gates`. The write step saves every
+  row of `articles`, and the publish step saves `publish_run_id` on
+  it. The receiver changes a row of the two tables when a person
+  decides in Linear. It finds the row by `issue_id`. The
   owner decided this on 1 December 2026: the store has no table of
   reviews. The pipeline rule says that nothing in a store has two
   writers, so the text of that rule gets this exception.
-- **`issue_id` is the link to Linear.** The step makes the id itself
-  and saves it in the row. The receiver finds the row by it. See
-  section 10.10.
+- **`issue_id` is the link to Linear.** The step that makes an issue
+  makes the id itself and saves it in the row. The receiver finds the
+  row by it. See section 10.10.
 - **The slug is shown with the candidate, and saved with the
-  approval.** The step makes a slug from the headline of the draft,
+  approval.** The write step makes a slug from the headline of the draft,
   and shows it as the first line of the issue in Linear. A person can
   change it. The row gets the slug when the checks of an approval
-  pass. No two rows can hold the same slug, and the step adds no
-  number to a slug that is taken. See section 10.5.
+  pass. No two rows can hold the same slug, and the write step adds
+  no number to a slug that is taken. See section 10.5.
 - **The positions are those of one parse.** A later parse with a new
   SDK can cut the paper at other places. Then a `position` in
   `temporary_section_submissions` no longer names the same text in
@@ -1434,25 +1481,27 @@ Notes on the tables:
   500 times.
 - **No approval rate is saved.** Code counts it from the rows of
   `articles` each time. See section 9.8.
-- **The step never deletes a row of `temporary_writer_processes`.** A
+- **No step deletes a row of `temporary_writer_processes`.** A
   process that leaves the config keeps its row. So the table of
   approval rates can show every process, past and present, with its
   description. The owner can drop the table. Section 6.4 says what
   follows.
-- **A name keeps its model and its effort.** The step refuses to
-  write with a name that the table holds with other values. See
+- **A name keeps its model and its effort.** The write step refuses
+  to write with a name that the table holds with other values. See
   section 9.8.
 - **There are many answer rows.** A paper has about 36 rows of
   `temporary_section_answers`, and about 5 rows of
   `temporary_section_submissions`. Each answer row holds the text of
-  its question, which is from 32 to 162 characters. The step deletes
-  the answer rows after a count of days. Section 6.4 has the rule and
-  the sizes.
-- **The content step makes the five tables**, at the start of each
-  run. The list run does not make them. See section 6.4.
-- **The step saves a row in `runs`**, with the step `content`, as
-  each step does. No row of the five tables is tied to it.
-- **The site reads `articles`**, and no other table of the step. It
+  its question, which is from 32 to 162 characters. The content step
+  deletes the answer rows after a count of days. Section 6.4 has the
+  rule and the sizes.
+- **Each of the three steps makes the tables that are not there**, at
+  the start of a run. The list run does not make them. See section
+  6.4.
+- **Each of the three steps saves a row in `runs`**, with its own
+  step name, as each step does. No row of the five tables is tied to
+  it.
+- **The site reads `articles`**, and no other table of this design. It
   reads only the rows that are `approved` and have a
   `publish_run_id`. See section 11.2. The MCP server does not read
   these tables.
@@ -1462,21 +1511,22 @@ meeting window. So a run does not read the whole of a table.
 
 ### 6.2 The files
 
-The step also owns new files in the R2 bucket. All of them are
-markdown. Each part with an article has one folder, and each process
-has its own folder inside it:
+The design also has new files in the R2 bucket. The content step saves
+the part files, and the write step saves the article files. All of
+them are markdown. Each part with an article has one folder, and each
+process has its own folder inside it:
 
 | Key | Holds |
 | --- | --- |
-| `section_parts/<files_id>/<position>/<part>.md` | The text of one part of a section that the step cut. A section that was not cut has no file here: its text is the section file |
+| `section_parts/<files_id>/<position>/<part>.md` | The text of one part of a section that the content step cut. A section that was not cut has no file here: its text is the section file |
 | `articles/<files_id>/<position>/<part>/source.md` | A copy of the text that every process got as its source |
 | `articles/<files_id>/<position>/<part>/facts.md` | The fact list of the section, which every process got. Each fact has the exact words of the source under it |
-| `articles/<files_id>/<position>/<part>/<process>/draft.md` | The candidate as the step sent it to Linear: the slug that the step made, as the first line, and then the article of the process. It is never changed |
-| `articles/<files_id>/<position>/<part>/<process>/article.md` | The article to publish, with no slug line. It is the article of the draft until the step saves the text that a person approved |
+| `articles/<files_id>/<position>/<part>/<process>/draft.md` | The candidate as the write step sent it to Linear: the slug that the write step made, as the first line, and then the article of the process. It is never changed |
+| `articles/<files_id>/<position>/<part>/<process>/article.md` | The article to publish, with no slug line. It is the article of the draft until the write step saves the text that a person approved |
 
 - **The part files are saved before the rows of the paper.** So a
-  row never names a part with no text. The step does not change a part
-  file later.
+  row never names a part with no text. No step changes a part file
+  later.
 - **A part file has a short life.** Nothing reads it after the
   answers of its part are gone. See section 6.4.
 - **The copy of the source is needed** because a later parse writes
@@ -1498,44 +1548,70 @@ has its own folder inside it:
   such a change of form. The edit share counts the header and the
   body, and not the slug line.
 
-### 6.3 What one run does
+### 6.3 What one run of each step does
 
-1. The step takes its run place from the run guard, and saves its row
-   in `runs`, with the step `content`. It makes each of its five
-   tables that is not there.
-2. It reads the stores and finds the due papers, by the rule of
+The design has three steps. Each one takes its run place from the run
+guard, and saves its row in `runs`, with its own step name. Each one
+makes each of the five tables that is not there.
+
+**A content run.** It runs in the chain, after the index step.
+
+1. It reads the stores and finds the due papers, by the rule of
    section 4.1.
-3. **Settle the article gate.** For each candidate that the receiver
-   set to `approved`, it reads the text from Linear, saves it, and
-   runs the code checks. With no fault, it closes the other
-   candidates of the story. With a fault, it sets the candidate back
-   to waiting. See section 10.5.
-4. **Judge.** For each due paper, newest meeting first: it applies
+2. **Judge.** For each due paper, newest meeting first: it applies
    the code filter, reads the section files, cuts each large section
    into parts, and sends the requests to Jev. It saves the part files,
    and then the rows of the paper in one call.
-5. **Expire.** It sets the status `expired` on each story that waited
-   too long, and it sets its issues to `Expired`.
-6. **Send to the section gate.** Only when this run judged one paper
+3. **Send to the section gate.** Only when this run judged one paper
    or more. It closes the old batch: each section that still waits
    gets the status `expired`. Then it makes the issues of the new
    batch, and saves their rows. See section 10.3.
-7. **Write.** For each section that is due for the writer, highest
-   news value first and up to the caps: the step makes the fact list,
-   and then each process runs its requests and the checks of section
-   9.3. The step makes the slug of each
-   candidate. It saves the files of the candidate, and then its row.
-   Then it makes the issues of the story.
-8. **Publish.** If an article waits for a build, it sends the start
-   call, and saves its run id on those rows.
-9. **Tidy Linear.** It asks Linear for the issues of the gates that
+4. **Tidy Linear.** It asks Linear for the issues of the gates that
    have a last status, and whose last change is more than
    `linear.archiveAfterInDays` days old. It archives them.
-10. **Clear old answers.** It deletes the answer rows and the gate
-    row of each submission whose run started more than
-    `content.keepAnswersInDays` days ago. See section 6.4.
-11. It logs the report, sends the metrics, and saves the end of the
-    run.
+5. **Clear old answers.** It deletes the answer rows and the gate
+   row of each submission whose run started more than
+   `content.keepAnswersInDays` days ago. See section 6.4.
+6. It logs the report, sends the metrics, and saves the end of the
+   run.
+
+**A write run.** The receiver starts it after a decision of a person.
+It also runs in the chain each night, after the content step. At
+night it has little work: it takes a decision that a start of the
+receiver did not reach, and it writes when the section gate is
+bypassed.
+
+1. **Settle the article gate.** For each candidate with the status
+   `checking`, it reads the text from Linear, saves it, and runs the
+   code checks. With no fault, it sets the candidate to `approved`,
+   and it closes the other candidates of the story. With a fault, it
+   sets the candidate back to waiting. It also takes down an article
+   that a person rejected after its build. See section 10.5.
+2. **Expire.** It sets the status `expired` on each story that waited
+   too long, and it sets its issues to `Expired`.
+3. **Write.** For each section that is due for the writer, highest
+   news value first and up to the caps: it makes the fact list, and
+   then each process runs its requests and the checks of section 9.3.
+   It makes the slug of each candidate. It saves the files of the
+   candidate, and then its row. Then it makes the issues of the
+   story. Last, it sets the issue of the section to `Written`. When
+   no process gave a candidate, it sets the issue to `Not written`,
+   with a comment that says why.
+4. **Look again.** It reads the store one more time. While a
+   candidate has the status `checking`, or a section is due for the
+   writer, it goes back to point 1.
+5. It logs the report, sends the metrics, and saves the end of the
+   run.
+
+**A publish run.** It runs in the chain each night, after the content
+step and the write step. So it takes the articles that the write step
+finished the day before. The receiver does not start it. The owner
+can start it by hand, as each step.
+
+1. **Publish.** If an article waits for a build, it sends the start
+   call, and saves its run id on those rows. See section 11.2.
+2. It logs the report, sends the metrics, and saves the end of the
+   run.
 
 Notes on the order:
 
@@ -1545,25 +1621,37 @@ Notes on the order:
   rows, because an answer row points at its submission.
 - A row is saved first, with its `issue_id`, and then the issue is
   made. For a candidate, the issues of its story are made when every
-  process has ended. A run can die between the two. The next run then
-  finds a row with no issue, and it makes the issue. Linear refuses a
-  second issue with the same id, so no issue is made two times. See
-  section 10.10.
+  process has ended. A run can die between the two. The next run of
+  that step then finds a row with no issue, and it makes the issue.
+  Linear refuses a second issue with the same id, so no issue is made
+  two times. See section 10.10.
 - The rows go to the database through the row saver, at least
   `content.saveGapInMs` apart, as in the other steps.
-- Each part starts from saved rows. So a run that dies after step 4
-  loses no judgment, and the next run writes from the saved answers
-  and the saved decisions.
-- A person reviews between two runs, in Linear. The receiver saves
-  each decision at once. No run waits for it.
-- With no sign-in for Linear, steps 3, 5, 6 and 9 make no call to
-  Linear, and the writer starts for no section while the article gate
-  is in use. The step logs why.
+- Each step starts from saved rows. So a run that dies loses no
+  judgment and no candidate that it saved. The next run of the same
+  step goes on from the saved rows.
+- A person reviews in Linear. The receiver saves each decision at
+  once, and then it starts the write step. No run waits for a person.
+- **Two write runs never work at one time.** The run guard gives the
+  place to one run of a step. A second write run that starts while
+  the first one works is skipped, and it ends at once. Point 4 of the
+  write run is there for this: the first run takes the new decision
+  before it ends. A decision that arrives after that last read waits
+  for the next write run. That is the run of the next decision, or
+  the run in the chain.
+- **A content run and a write run can work at one time.** They are
+  two steps, so the run guard does not hold one back for the other.
+  They save other rows: the content step saves the submissions, the
+  answers and the rows of the section gate, and the write step saves
+  the rows of `articles`.
+- With no sign-in for Linear, no step makes a call to Linear, and the
+  writer starts for no section while the article gate is in use. Each
+  step logs why.
 
 ### 6.4 The working tables, and the table of the site
 
-The owner asked for this on 1 December 2026. The step has two kinds of
-table:
+The owner asked for this on 1 December 2026. The design has two kinds
+of table:
 
 | Kind | Tables | The rule |
 | --- | --- | --- |
@@ -1572,45 +1660,46 @@ table:
 
 Five rules keep the tables apart:
 
-1. **No foreign key crosses to the pipeline.** No table of the content
-   step points at a table of the pipeline. No table of the pipeline
-   points at a table of the content step. The columns `files_id`,
+1. **No foreign key crosses to the pipeline.** No table of this
+   design points at a table of the earlier steps. No table of the
+   earlier steps points at a table of this design. The columns `files_id`,
    `run_id`, `parse_run_id` and `publish_run_id` hold ids of the
    pipeline as plain values.
 2. **A table that the site reads has no foreign key.** `articles`
    holds its paper, its position, its part, the name of its process
-   and the content run that wrote it, as plain values.
+   and the write run that wrote it, as plain values.
 3. **The foreign keys are inside the working tables.**
    `temporary_section_answers` and `temporary_section_gates` point at
    the `id` of `temporary_section_submissions`. These are the only two
    foreign keys.
-4. **The content step makes the five tables itself.** It does this at
-   the start of each run, with `CREATE TABLE IF NOT EXISTS`. The list
-   run does not make them, so the list store holds no table of the
-   content step.
+4. **The three steps make the five tables themselves.** Each one does
+   this at the start of a run, with `CREATE TABLE IF NOT EXISTS`. The
+   list run does not make them, so the list store holds no table of
+   this design.
 5. **No earlier step reads or writes the five tables.** Their users
-   are the content step, the receiver and the site.
+   are the three steps, the receiver and the site.
 
 What these rules give:
 
 - An earlier step can delete or replace its own rows at any time. No
-  row of the content step stops it.
-- A drop of a table of the step changes no table of the pipeline.
+  row of this design stops it.
+- A drop of a table of this design changes no table of the earlier
+  steps.
 - A drop of a working table changes nothing on the site.
 - A table that the owner dropped is there again, empty, at the next
-  content run. No list run is needed.
+  run of one of the three steps. No list run is needed.
 
 What they cost:
 
 - The database does not check that a `files_id` or a `run_id` exists.
-  The step takes each id from a row that it just read.
+  Each step takes each id from a row that it just read.
 - The database does not check that a candidate has a submission, or
-  that its process is in `temporary_writer_processes`. The step checks
-  both in code, before it saves the row.
+  that its process is in `temporary_writer_processes`. The write step
+  checks both in code, before it saves the row.
 - `files_id`, `position` and `part` are in two tables:
   `temporary_section_submissions` and `articles`.
 - A run id is a plain value, because a foreign key needs a table to
-  point at. A table of content runs would be a sixth table. A run id
+  point at. A table of runs would be a sixth table. A run id
   holds its start time, so the tables need nothing more from a run.
 - The pipeline rule says that a list run makes every table. The rule
   text gets an exception for these five. See decision 40.
@@ -1630,8 +1719,8 @@ points at one of its rows.
 | --- | --- | --- |
 | `temporary_section_answers` | At any time | The news values are gone. The writer starts for no section that waits, because the section has no news value. No paper is judged again, because the submissions are still there |
 | `temporary_section_gates` | At any time | The decisions of the section gate are gone. An approved section that has no candidate yet loses its approval. An issue that waits in Linear has no row, so a change of its status does nothing |
-| `temporary_section_submissions` | When `temporary_section_answers` and `temporary_section_gates` hold no row | The step forgets every paper. The next run judges the papers of the most recent parse run and OCR run again, and no older paper. Their best sections can go to the section gate again. A paper with a row in `articles` gets no second article |
-| `temporary_writer_processes` | At any time | The step saves the row of a process again when the process writes. A past process loses its description, so the table of approval rates shows only its name. The step no longer knows which model an old name had |
+| `temporary_section_submissions` | When `temporary_section_answers` and `temporary_section_gates` hold no row | The content step forgets every paper. The next content run judges the papers of the most recent parse run and OCR run again, and no older paper. Their best sections can go to the section gate again. A paper with a row in `articles` gets no second article |
+| `temporary_writer_processes` | At any time | The write step saves the row of a process again when the process writes. A past process loses its description, so the table of approval rates shows only its name. The write step no longer knows which model an old name had |
 | `articles` | It is not a working table | The site reads it. A drop takes every article off the site at the next build, and the approval rates start at zero |
 
 To drop the four working tables, use this order:
@@ -1643,13 +1732,13 @@ To drop the four working tables, use this order:
 - The site's data step stops on a table that is not there. It reads
   `articles` only, so no drop of a working table stops a build.
 
-**What the step keeps, and what it deletes.** The owner said that the
-working data can go some time after an article is published. This is
-the proposal. See decision 38:
+**What the content step keeps, and what it deletes.** The owner said
+that the working data can go some time after an article is published.
+This is the proposal. See decision 38:
 
 | Data | Kept for | Why |
 | --- | --- | --- |
-| `temporary_section_submissions` | All time, unless the owner drops the table | It is the memory of the step: a paper with a submission is not judged again, also when a later run parses it again. It is small |
+| `temporary_section_submissions` | All time, unless the owner drops the table | It is the memory of the content step: a paper with a submission is not judged again, also when a later run parses it again. It is small |
 | `temporary_section_answers` | `content.keepAnswersInDays` days. The first value is 90 | The answers are the large part of the store. After the section gate and the writer, only the report uses them |
 | `temporary_section_gates` | The same count of days | A decision with no answers says nothing about the benchmark |
 | `temporary_writer_processes` | All time, unless the owner drops the table | It names every process, past and present. It has a few rows |
@@ -1657,7 +1746,7 @@ the proposal. See decision 38:
 | The files under `articles/` | All time | They give the edit share and the examples for the writer. They are small |
 | The files under `section_parts/` | The same count of days as the answers | Nothing reads a part file after the answers of its part are gone |
 
-The step deletes the old rows at the end of each run, with two
+The content step deletes the old rows at the end of each run, with two
 statements:
 
 ```sql
@@ -1693,8 +1782,8 @@ compare of time, and the delete reads no table of the pipeline.
   with the value of `content.keepAnswersInDays` or a higher one. It
   needs no code. Cloudflare removes a file within about one day after
   its time.
-- **The step deletes no submission.** A submission of a paper whose
-  meeting is out of the meeting window has no more work to do. A
+- **The content step deletes no submission.** A submission of a paper
+  whose meeting is out of the meeting window has no more work to do. A
   later change can delete those.
 
 **The sizes.** The answers of the two sandbox tests were saved in the
@@ -1744,7 +1833,7 @@ Words used in this section:
 The writer gets one section that passed the section gate, and gives
 one article or a clear "no article".
 
-**The writer is not one request.** The step makes the fact list one
+**The writer is not one request.** The write step makes the fact list one
 time for each section. Then each process works by itself, from that
 same list, and sends its own requests for its candidate:
 
@@ -1784,7 +1873,7 @@ What the writer gets:
 The owner decided this list on 1 December 2026.
 
 - **The source is the subject and the section.** Every fact of the
-  article comes from them. The step saves them as `source.md`.
+  article comes from them. The write step saves them as `source.md`.
 - **The other headings are not a source of facts.** They show the
   writer where the section sits in its paper.
 - **A section always fits.** The writer gets a part as Jev judged it.
@@ -2111,8 +2200,8 @@ that only ranks 2 and 3 can make.
   article reads as human. But many articles from one template read
   the same, and a template covers only the kind of story it was made
   for. Council papers differ a lot.
-- **For Govbase.** Later, and only for kinds of story that the article gate
-  shows to repeat.
+- **For Govbase.** Later, and only for kinds of story that the article
+  gate shows to repeat.
 
 **8. Automatic prompt search against a measure**
 
@@ -2151,8 +2240,8 @@ that only ranks 2 and 3 can make.
 **10. Humanizer services, and rewriting until a detector passes**
 
 - **What it is.** An outside service rewrites the article so that AI
-  detectors score it as human. Or the step rewrites a draft again and
-  again until the score of a detector is low.
+  detectors score it as human. Or the write step rewrites a draft
+  again and again until the score of a detector is low.
 - **Evidence.** A paper by staff of the detector company Pangram
   tested 19 humanizers in January 2025. After the humanizers, one
   other detector still caught 60% of the texts and a second caught
@@ -2237,9 +2326,9 @@ to do this:
 
 | Way | How | Good | Bad |
 | --- | --- | --- | --- |
-| Requests from the step. This is the proposal | The step sends one facts request for each section. Then each process sends two or three requests for its candidate. The step waits for each reply. With two processes, a section gets five to seven requests | The simplest. The step holds the order of the requests and the checks. A run ends with finished drafts | The full price |
-| The batch API | The step sends the requests of a run as one batch. A later run reads the results | Half the price | A batch can take 24 hours. Each request of a candidate needs the reply of the one before it, so one candidate takes several batches |
-| An agent with a skill | The step starts an agent with the house style as a skill. OpenAI's API has skills for its shell tools and for its Agents API | The agent can read again, run the checks itself and try again | More cost, more parts and long runs. The checks must still run outside the agent |
+| Requests from the write step. This is the proposal | The write step sends one facts request for each section. Then each process sends two or three requests for its candidate. The write step waits for each reply. With two processes, a section gets five to seven requests | The simplest. The write step holds the order of the requests and the checks. A run ends with finished drafts | The full price |
+| The batch API | The write step sends the requests of a run as one batch. A later run reads the results | Half the price | A batch can take 24 hours. Each request of a candidate needs the reply of the one before it, so one candidate takes several batches |
+| An agent with a skill | The write step starts an agent with the house style as a skill. OpenAI's API has skills for its shell tools and for its Agents API | The agent can read again, run the checks itself and try again | More cost, more parts and long runs. The checks must still run outside the agent |
 
 The proposal is the first way. A candidate of 400 words from one
 source is a fixed job of a few requests, and a fixed job does not need
@@ -2255,9 +2344,9 @@ A section is due for the writer when all of these are true:
   - A person approved it. It has a row in `temporary_section_gates`
     with the status `approved`. The run of the approval does not
     matter: an approved section stays due until it has its candidates.
-  - The section gate mode is `none`, the most recent run that judged
-    papers judged its paper, no person rejected it, and it passes
-    every limit of section 5.4.
+  - The section gate mode is `none`, the most recent content run that
+    judged papers judged its paper, no person rejected it, and it
+    passes every limit of section 5.4.
 - **It has a news value.** Its answer rows are still in the store.
   See section 6.4.
 - **It is the best such section of its paper.** The highest news
@@ -2271,10 +2360,10 @@ A section is due for the writer when all of these are true:
 - **The run has room.** The run has written for fewer than
   `writer.mostSections` sections.
 
-The step takes the section with the highest news value first. So the
+The write step takes the section with the highest news value first. So the
 caps keep the best sections.
 
-For each such section, the step first makes the fact list, one time.
+For each such section, the write step first makes the fact list, one time.
 Then each process of `writer.processes` writes from that list, by
 itself. Section 9.8 says what a process is. The result of one process
 is one candidate:
@@ -2312,7 +2401,7 @@ Rules of the order:
 - The section gets one `source.md` and one `facts.md`. Every process
   gets the same source and the same fact list.
 - The candidates of one section go to the article gate together, as
-  one story. So the step makes the issues of a story when every
+  one story. So the write step makes the issues of a story when every
   process has ended for that section.
 
 ### 9.4 The checks
@@ -2345,9 +2434,9 @@ Notes on the checks:
   `writer.mostSourceTokens` has the same first value, 24,000, as the
   Jev limit of section 5.7.
 - **The same code checks run at the article gate.** When a person
-  changes a text in Linear and approves it, the step runs them again.
-  With a fault, it writes each fault as a comment on the issue, and
-  sets the candidate back to waiting. See section 10.5.
+  changes a text in Linear and approves it, the write step runs them
+  again. With a fault, it writes each fault as a comment on the issue,
+  and sets the candidate back to waiting. See section 10.5.
 - **The checks are tested like the benchmark.** Their limits are
   first values. The owner's reviews show how often a checked draft
   still held a wrong fact.
@@ -2361,7 +2450,7 @@ Each request to OpenAI has two parts:
 | The fixed start | The task and its rules, the house style, and the example articles | One time for each run. The provider caches it |
 | The end | The context, the other headings, the source and the fact list | For each article |
 
-- **The examples.** The step takes `writer.exampleCount` articles
+- **The examples.** The write step takes `writer.exampleCount` articles
   that are published: the status is `approved`, and the row has a
   `publish_run_id`. The first value is 4. It takes the newest, and at
   most one for each council, so that the examples differ. It takes no
@@ -2391,8 +2480,8 @@ Each request to OpenAI has two parts:
 The owner decided two things on 1 December 2026:
 
 - **The models of ChatGPT write the article.** ChatGPT is OpenAI's
-  app. A pipeline cannot use an app. So the step uses the same models
-  through OpenAI's API.
+  app. A pipeline cannot use an app. So the write step uses the same
+  models through OpenAI's API.
 - **A model of Anthropic makes the fact list**, because Anthropic's
   API ties each fact to the words of the source.
 
@@ -2490,7 +2579,7 @@ process B later. See decision 12.
   for the API. No page was read for this point. Check it before the
   build.
 
-**Two providers.** The step has two clients, two keys and two bills.
+**Two providers.** The write step has two clients, two keys and two bills.
 The text of a section goes to both companies. The `FactFinder` tag
 hides Anthropic, and the `ArticleWriter` tag hides OpenAI. A process
 on a third provider needs its own client and its own key. So it is
@@ -2534,7 +2623,7 @@ step counts them in `govbase_pipeline_writer_tokens`.
 The owner added this on 1 December 2026. Two processes can write for
 the same section. This is an A/B test: process A and process B each
 write one candidate, and a person chooses the better one at the
-article gate. The step keeps the approval rate of every process that
+article gate. The store gives the approval rate of every process that
 ever wrote, past and present. So the article gate is the test of the
 writers, as the section gate is the test of the benchmark.
 
@@ -2567,7 +2656,7 @@ process is only a name and a description to them.
 
 **How the processes run:**
 
-- For each section that is due for the writer, the step makes one
+- For each section that is due for the writer, the write step makes one
   fact list. Then each process runs its requests of section 9.3 and
   the checks of section 9.4 by itself. It makes its own candidate.
 - Both processes write from the same facts. So the test compares the
@@ -2580,7 +2669,7 @@ process is only a name and a description to them.
   10.2.
 
 **The table of all processes.** The table `temporary_writer_processes`
-has one row for each process that ever wrote. The step saves the row
+has one row for each process that ever wrote. The write step saves the row
 when a process writes for the first time. The row stays when the owner
 takes the process out of the config, and so do its rows of `articles`.
 The approval rate of a process is counted from `articles`. So a drop
@@ -2589,10 +2678,10 @@ process, and not its rate. See section 6.4.
 
 **A name means one process, for all time.** When the config holds a
 name that the table has with another model or another effort, the
-writer does not start, and the step logs why. To change a process,
+writer does not start, and the write step logs why. To change a process,
 give it a new name. Then its rate starts at zero, and the rate of the
 old name stays as it was. A new description for an old name is not a
-new process: the step saves the new text.
+new process: the write step saves the new text.
 
 **The approval rate** of a process is a division:
 
@@ -2602,9 +2691,10 @@ approval rate = chosen candidates / decided candidates
 
 - A candidate is **decided** when a person approved it, rejected it,
   or chose the other candidate of its story. Its row has an
-  `issue_id`, and the status `rejected`, `approved` or `withdrawn`.
+  `issue_id`, and the status `rejected`, `checking`, `approved` or
+  `withdrawn`.
 - A candidate is **chosen** when a person approved it. Its row has
-  an `issue_id`, and the status `approved` or `withdrawn`.
+  an `issue_id`, and the status `checking`, `approved` or `withdrawn`.
 - A candidate that failed or expired is not counted. An approval by
   the bypass is not counted.
 - Code works out the rate from the rows of `articles` each time. No
@@ -2681,7 +2771,10 @@ Words used in this section:
   an issue changes.
 - **Receiver**: the small program at that address. It saves each
   decision of a person in the store. It checks an approval of an
-  article first, and it can set an issue back in Linear.
+  article first, and it can set an issue back in Linear. Then it
+  starts the write step.
+- **Board**: the view of Linear that shows the issues of a team in
+  columns, one column for each status.
 - **Process**: one way to make an article: a model, its settings and
   its method. Section 9.8 has the detail.
 - **Candidate**: the article that one process wrote for one section.
@@ -2705,8 +2798,10 @@ Words used in this section:
 The owner decided on 1 December 2026 that a person reviews in Linear.
 Linear is only the place where a person reads and decides. The state
 of each gate stays in the store, as choices 2 and 3 of section 2 say.
-A webhook of Linear brings each decision into the store. Section 10.10
-says how Linear and the store work together.
+A webhook of Linear brings each decision into the store. The receiver
+then starts the write step, so the work that follows a decision does
+not wait for a run of the chain. Section 10.10 says how Linear and the
+store work together.
 
 ### 10.2 The gate modes
 
@@ -2720,10 +2815,10 @@ Each gate has its own mode. Both modes have the same two values:
 
 | Gate | With `person` | With `none` |
 | --- | --- | --- |
-| Section gate | The benchmark gives each section a percentage, and no yes or no. A person approves the sections that get an article | The limits of section 5.4 decide. The writer starts for each section that passes them |
-| Article gate | Each candidate that passes the checks gets the status `waiting`. Nothing is published until a person approves one candidate | Only process A writes. It is the first entry of `writer.processes`. Its candidate gets the status `approved` at once when it passes the checks. It has no issue, so its `issue_id` is empty. The same run starts the build |
+| Section gate | The benchmark gives each section a percentage, and no yes or no. A person approves the sections that get an article | The limits of section 5.4 decide. The write step of the chain writes for each section that passes them |
+| Article gate | Each candidate that passes the checks gets the status `waiting`. Nothing is published until a person approves one candidate | Only process A writes. It is the first entry of `writer.processes`. Its candidate gets the status `approved` at once when it passes the checks. It has no issue, so its `issue_id` is empty. The publish step of the same night starts the build |
 
-The two modes give four ways to run the step:
+The two modes give four ways to run the three steps:
 
 | Section gate | Article gate | What it means | When |
 | --- | --- | --- | --- |
@@ -2742,17 +2837,18 @@ These rules hold in every mode:
   section that a person rejected gets none, also with the section gate
   bypassed.
 - **A gate that is bypassed makes no issue.** With the mode `none`,
-  the step sends nothing to Linear for that gate.
-- **With the article gate bypassed, one process writes.** No person
-  is there to choose. So the step pays for one candidate only: that of
-  process A, the first entry of the list. The owner puts the best
+  no step sends an issue to Linear for that gate.
+- **With the article gate bypassed, one process writes.** No person is
+  there to choose. So the write step pays for one candidate only: that
+  of process A, the first entry of the list. The owner puts the best
   process first.
 - **The article gate mode acts when a candidate is saved.** A change
   from `person` to `none` does not approve the candidates that wait.
   So one config change cannot publish a queue that nobody read.
-- **The section gate mode acts in each run.** After a change from
-  `person` to `none`, the next run takes the sections of the most
-  recent run that pass the limits and that no person rejected. Their
+- **The section gate mode acts in each write run.** After a change
+  from `person` to `none`, the next write run takes the sections of
+  the most recent content run that pass the limits and that no person
+  rejected. Their
   candidates still go through the checks, and through the article gate
   when it is in use.
 - **The row says if a person approved the article.** An article that
@@ -2795,11 +2891,10 @@ A run that judged one paper or more does two things, in this order:
      `content.sectionGate.mostWaitingSections` sections. The first
      value is 30.
 
-A run that judged no paper leaves the gate as it is. So the content
-step can run often, to act on approvals, and the batch stays.
+A content run that judged no paper leaves the gate as it is.
 
-The step takes the section with the highest news value first. For each
-section it makes one issue in Linear, and it saves one row of
+The content step takes the section with the highest news value first.
+For each section it makes one issue in Linear, and it saves one row of
 `temporary_section_gates` with the status `waiting`. The `run_id` of
 that row names the batch.
 
@@ -2810,17 +2905,39 @@ The issue of a section:
 | Title | The news value, the council, and the heading of the section. When the section has no heading, the title of the paper. Such as `72% · Leeds City Council · Food waste collections` |
 | Description | The news value. The warnings, each as a percentage. The council, the meeting and its date. The title of the paper, with a link to the council's file. The word count. Then the text of the section, with every image taken out |
 | Status | `Waiting` |
-| Labels | `Section`. A sample also has `Sample` |
-| Place in the list | The step gives each issue a place by its news value. So the list in Linear shows the highest news value first |
+| Labels | `Section` |
+| Place in the list | The content step gives each issue a place by its news value. So the list in Linear shows the highest news value first |
 
-What a person does in Linear, and what follows:
+What a person does in Linear, and what follows. The owner decided on
+2 December 2026 that the receiver starts the writer:
 
-| The person | The receiver | The next run of the step |
+| The person | The receiver | What follows |
 | --- | --- | --- |
-| Sets the status `Approved` | Sets the row to `approved` | The writer starts for the section |
-| Sets the status `Rejected` | Sets the row to `rejected` | The section gets no article |
+| Sets the status `Approved` | Sets the row to `approved`. Then it starts the write step | The write step writes the candidates of the section, and makes the story at the article gate. Then it sets the issue to `Written`. It does not wait for a run of the chain |
+| Sets the status `Rejected` | Sets the row to `rejected` | Nothing. The section gets no article |
 | Writes a comment | Nothing | Nothing. The comment stays in Linear. It is the reason for a no, and it can be left out |
-| Does nothing | Saves nothing | When the next run that judged papers sends its batch, the step sets the row to `expired`, and sets the issue to `Expired` |
+| Does nothing | Saves nothing | When the next content run that judged papers sends its batch, the content step sets the row to `expired`, and sets the issue to `Expired` |
+
+The issue of a section moves across the board in Linear:
+
+| Status of the issue | Means | Who sets it |
+| --- | --- | --- |
+| `Waiting` | The section waits for a person | The content step |
+| `Approved` | A person approved it, and the writer works on it | A person |
+| `Written` | The candidates of the section are at the article gate, as a story | The write step |
+| `Not written` | No process gave a candidate. A comment says why | The write step |
+| `Rejected` | A person said no | A person |
+| `Expired` | Nobody decided before the next batch | The content step |
+
+- **The writer starts at once.** The write step starts some seconds
+  after the approval. The candidates of one section take some
+  minutes.
+- **The two new statuses are for the board only.** The store needs no
+  new status for them. A section is written when its paper has a row
+  in `articles`.
+- **When the start fails.** The receiver writes a comment on the
+  issue that says so. The write step of the next night then writes
+  for the section.
 
 So a review is: read the list from the top, open an issue when the
 title does not say enough, and set one status.
@@ -2835,13 +2952,14 @@ Notes on the section gate:
   See decision 23.
 - **Samples from below the top.** The top of the list shows only what
   the benchmark rates high. So some places at the gate go to samples.
-  A sample is a section that the step takes in the order of a hash of
-  its key, and not in the order of its news value. So a sample can
-  have any news value. `content.sectionGate.samplePlacesInPercent`
+  A sample is a section that the content step takes in the order of a
+  hash of its key, and not in the order of its news value. So a sample
+  can have any news value. `content.sectionGate.samplePlacesInPercent`
   gives the share of the places. The first value is 20, which is one
-  place of each five. A sample has the label `Sample`. The label is
-  the mark of a sample: no column holds it. Section 5.6 uses the
-  samples.
+  place of each five. Nothing marks a sample, in Linear or in the
+  store. The issue shows its news value, as each issue does. So a
+  person reviews a sample as any other section. The owner decided this
+  on 2 December 2026. Section 5.6 uses the samples.
 - **One run is the time to review.** A section that nobody reviews
   leaves the gate when the next run that judged papers sends its
   batch. With one such run each night, a person has about one day for
@@ -2852,7 +2970,7 @@ Notes on the section gate:
 - **A person can still approve a section of an older batch.** Its
   issue has the status `Expired`, and it stays in Linear until the
   step archives it. When a person sets it to `Approved`, the receiver
-  sets the row to `approved`.
+  sets the row to `approved`, and starts the write step.
 - **A batch holds 30 sections at most.** A good section that is not
   among them gets no issue.
 - **After a run that died.** A run can die after it judged papers and
@@ -2860,16 +2978,16 @@ Notes on the section gate:
   those papers into its own batch.
 - **Only a section with an issue can be reviewed.**
   `temporary_section_gates` holds no row for the many sections that
-  the step did not send.
-- **One section for each paper.** The step sends the best section of
-  a paper, and no second one.
-- **A person can change the decision.** A new status in Linear
-  changes the row again. It has an effect until the writer has started
-  for the paper.
+  the content step did not send.
+- **One section for each paper.** The content step sends the best
+  section of a paper, and no second one.
+- **A person can change a no into a yes.** A new status in Linear
+  changes the row again. An approval cannot be taken back, because the
+  writer starts some seconds after it.
 - **The text can change.** The issue shows the text of the time when
-  the step made it. A later parse writes over the stored file. So the
-  step sets the row to `expired` when the paper was parsed again after
-  it was judged. The writer does the same test.
+  the content step made it. A later parse writes over the stored file.
+  So the content step sets the row to `expired` when the paper was
+  parsed again after it was judged. The writer does the same test.
 
 ### 10.4 The article gate: the statuses
 
@@ -2880,34 +2998,37 @@ stateDiagram-v2
     [*] --> failed: the process gives no article, or a check still fails
     [*] --> waiting: the checks pass and the article gate mode is person
     [*] --> approved: the checks pass and the article gate mode is none
-    waiting --> approved: a person approves this candidate, and the checks of the receiver pass
+    waiting --> checking: a person approves this candidate, and the checks of the receiver pass
+    checking --> approved: the code checks find no fault in the approved text
+    checking --> waiting: the code checks find a fault in the approved text
     waiting --> rejected: a person rejects it, or approves another candidate of the story
     waiting --> expired: no review in time
-    approved --> waiting: the code checks find a fault in the approved text
+    approved --> checking: a person changes the text of the approved article
     approved --> withdrawn: a person takes it down
 ```
 
-The receiver sets `approved` and `rejected` when a person decides in
-Linear. The step sets every other status.
+The receiver sets `checking` and `rejected` when a person decides in
+Linear. The write step sets every other status.
 
 | Status | Means | Set when |
 | --- | --- | --- |
 | `failed` | The process gave no article, or a check failed after the last rewrite. `note` has the reason | The process ends with no good candidate |
 | `waiting` | The candidate passed the checks and waits for a person | The candidate is saved and the article gate mode is `person`. Or the code checks found a fault in the text that a person approved. See section 10.5 |
-| `approved` | A person approved the candidate, and the edit check and the slug check passed | The receiver sets it when a person sets the sub-issue to `Approved` and the two checks pass. The step sets it when the article gate mode is `none` |
+| `checking` | A person approved the candidate, and the edit check and the slug check passed. The code checks did not run yet | The receiver sets it when a person sets the sub-issue to `Approved` and the two checks pass. It also sets it when a person changes the text of an approved article |
+| `approved` | The code checks found no fault in the text that a person approved. Only an `approved` article can be published | The write step sets it, some minutes after the approval of a person. It also sets it when the article gate mode is `none` |
 | `rejected` | A person said no to it, or chose another candidate of the same story. `note` has the reason | A person set its sub-issue or its story to `Rejected`, or set another sub-issue of the story to `Approved` |
 | `expired` | Nobody decided in time | The story waited longer than `content.articleGate.longestWaitInDays`. The wait counts from the start time of the run that wrote the candidate, which its `run_id` holds |
 | `withdrawn` | A person took down an approved article. `note` has the reason | A person set the sub-issue of an approved article to `Rejected` |
 
 - A section with a row of any status stops a second try. No process
   starts two times for one section.
-- At most one candidate of a story is `approved`.
+- At most one candidate of a story is `checking` or `approved`.
 - An `approved` candidate is on the site only when its row also has
   a `publish_run_id`. See section 11.2.
 
 ### 10.5 The article gate: how a person reviews
 
-For each story the step makes one issue, and one sub-issue for each
+For each story the write step makes one issue, and one sub-issue for each
 candidate that passed the checks. With an A/B test, a story has two
 sub-issues:
 
@@ -2935,30 +3056,31 @@ are made up:
   rows come from the table `temporary_writer_processes` of section
   6.1.
 - **The numbers are cumulative.** They count every decided candidate
-  of a process, from its first one to the time when the step made the
-  issue. Section 9.8 says how they are counted, and how to read them.
+  of a process, from its first one to the time when the write step
+  made the issue. Section 9.8 says how they are counted, and how to
+  read them.
 - **Each candidate shows its process.** The owner decided this on
   1 December 2026. The name of the process is in the title of the
   candidate, and the description of the process is in its first
   comment. The description of the issue itself holds only the slug
-  and the article, because the step reads that text back.
+  and the article, because the write step reads that text back.
 
 What a person does in Linear, and what follows. The receiver acts at
-once. The step acts in its next run:
+once. Then it starts the write step, which acts some seconds later:
 
 | The person | What follows |
 | --- | --- |
-| Edits one candidate, and then sets it to `Approved` | The receiver runs the edit check and the slug check, below. Both pass, so it sets that candidate to `approved` and saves its slug. In its next run, the step reads the text from Linear, saves it as `article.md`, and runs the code checks. With no fault, it sets the other candidates of the story to `rejected`, and their sub-issues to `Rejected`. It sets the story to `Approved`. The publish part starts a build |
+| Edits one candidate, and then sets it to `Approved` | The receiver runs the edit check and the slug check, below. Both pass, so it sets that candidate to `checking`, saves its slug, and starts the write step. The write step reads the text from Linear, saves it as `article.md`, and runs the code checks. With no fault, it sets the candidate to `approved`. It sets the other candidates of the story to `rejected`, and their sub-issues to `Rejected`. It sets the story to `Approved`. The publish step of the next night starts a build |
 | Sets one candidate to `Approved` with no change | The receiver refuses the approval, some seconds later. It sets the sub-issue back to `Waiting`, and writes the comment `Approval rejected`, with the reason. The row stays `waiting` |
 | Approves a candidate with a slug that another article has, or with a text that is not a slug | The same. No number is added to the slug: the person changes the slug, and approves again |
-| Approves a text with a fault of the code checks | The receiver sets the candidate to `approved`. In its next run, the step finds the fault. It writes the faults as a comment, and sets the candidate and its sub-issue back to waiting. The row has no `publish_run_id` in that time, so no build publishes the text |
-| Sets a candidate to `Approved` again, with a text that still has the fault | The step writes the faults again, and sets it back to waiting. A candidate with a fault of the code checks is not published |
-| Sets one candidate to `Rejected` | The receiver sets that candidate to `rejected`. When no candidate of the story waits and none is approved, the step sets the story to `Rejected` |
-| Sets the status of the story | Nothing. A person decides on the candidates. The step sets the status of the story |
-| Sets two candidates of one story to `Approved` | The step keeps the candidate of the first process in the list. It sets the other sub-issue to `Rejected`, and says why in a comment |
+| Approves a text with a fault of the code checks | The receiver sets the candidate to `checking`, and starts the write step. The write step finds the fault. It writes the faults as a comment, and sets the candidate and its sub-issue back to waiting. The row is never `approved`, so no build publishes the text |
+| Sets a candidate to `Approved` again, with a text that still has the fault | The write step writes the faults again, and sets it back to waiting. A candidate with a fault of the code checks is not published |
+| Sets one candidate to `Rejected` | The receiver sets that candidate to `rejected`, and starts the write step. When no candidate of the story waits and none is approved, the write step sets the story to `Rejected` |
+| Sets the status of the story | Nothing. A person decides on the candidates. The write step sets the status of the story |
+| Sets two candidates of one story to `Approved` | The write step keeps the candidate of the first process in the list. It sets the other sub-issue to `Rejected`, and says why in a comment |
 | Writes a comment on a sub-issue | The receiver saves the text as `note`. It is the reason for a no |
-| Sets the sub-issue of a published article to `Rejected` | The receiver sets the row to `rejected`. The step sees that the row has a `publish_run_id`. It sets the article to `withdrawn`, and empties `publish_run_id`. The next build takes the page down |
-| Changes the text of a published article | The receiver empties `publish_run_id`. In its next run, the step reads the new text, saves it, and runs the code checks. With no fault, the publish part starts a build, and that build shows the new text. With a fault, the candidate goes back to waiting, as in the row above. A build before the checks pass leaves the article out |
+| Sets the sub-issue of a published article to `Rejected` | The receiver sets the row to `rejected`, and starts the write step. The write step sees that the row has a `publish_run_id`. It sets the article to `withdrawn`, and empties `publish_run_id`. The build of the next night takes the page down |
+| Changes the text of a published article | The receiver sets the row to `checking`, and starts the write step. The write step reads the new text, saves it, and runs the code checks. With no fault, it sets the row to `approved` and empties `publish_run_id`. So the build of the next night shows the new text. With a fault, the candidate goes back to waiting, as in the row above. While the row is not `approved`, a build leaves the article out |
 
 So a review is: open the story, read the candidates beside the source,
 choose the best one, edit it, and set it to `Approved`.
@@ -2970,7 +3092,7 @@ choose the best one, edit it, and set it to `Approved`.
 | --- | --- | --- |
 | The edit check | The receiver, when the approval arrives | The slug, the header and the body are all the same as in the draft |
 | The slug check | The receiver, when the approval arrives | The slug does not have the form of a slug: words and numbers in lower case, joined by hyphens. Or another row of `articles` holds it |
-| The code checks of section 9.4 | The step, in its next run | The text that a person approved has a fault against its source |
+| The code checks of section 9.4 | The write step, which the receiver starts when its two checks pass | The text that a person approved has a fault against its source |
 
 Notes on the checks:
 
@@ -2980,7 +3102,7 @@ Notes on the checks:
   standfirst and the body text. A change in one part is enough to
   pass.
 - **The draft is the earlier article.** `draft.md` holds what the
-  step sent to Linear: the slug that the step made, and the header
+  step sent to Linear: the slug that the write step made, and the header
   and the body of the process. So the receiver has both sides.
 - **The edit check compares words.** Linear can write the markdown of
   a description in its own way. A change of form is not a change of a
@@ -2989,8 +3111,8 @@ Notes on the checks:
   change of status. So the receiver changes it back: it sets the
   sub-issue to `Waiting`, the status that it had before the approval.
   It writes the comment `Approval rejected`, with the reason. The row
-  is never `approved`.
-- **The step makes a slug, and adds no number.** It makes the slug
+  stays `waiting`.
+- **The write step makes a slug, and adds no number.** It makes the slug
   from the headline of the draft: the words in lower case, joined by
   hyphens. It checks if a row of `articles` holds that slug. When one
   does, the first comment of the candidate says so. The person
@@ -2998,18 +3120,19 @@ Notes on the checks:
   slug is refused, as above.
 - **A person can keep the slug.** A new headline does not change the
   slug. The person changes the slug line, or leaves it.
-- **The code checks stay in the step.** They are code of the
-  pipeline, and they need the source and the house style. So a fault
-  of the code checks is found in the next run, and not at once. See
-  decision 44.
+- **The code checks stay in the pipeline.** They are code of the
+  pipeline, and they need the source and the house style. So the
+  write step runs them, and not the receiver. The receiver starts the
+  write step when its two checks pass, so a fault of the code checks
+  is found some minutes later. See decision 44.
 - **No build publishes a text before its code checks.** The owner
   decided this on 1 December 2026. The site reads only the rows that
-  are `approved` and have a `publish_run_id`. The step saves that
-  value in the publish part, after the code checks pass. See
-  section 11.2.
+  are `approved` and have a `publish_run_id`. A row is `approved`
+  only after the code checks. The publish step saves `publish_run_id`
+  only on a row that is `approved`. See section 11.2.
 - **The checks need a person.** With the article gate bypassed, no
   person approves. Then the candidate of process A gets the slug of
-  the step, and no edit check runs. When another article has that
+  the write step, and no edit check runs. When another article has that
   slug, the candidate gets the status `failed`, and `note` says why.
 
 The owner can also ask Claude Code to help with a review. Linear's
@@ -3022,7 +3145,8 @@ rules guide the writer and the person's helper.
 ### 10.6 Limits that keep the queues short
 
 - **One batch at the section gate.** No config value sets how long a
-  section waits. The next run that judged papers closes the batch. So
+  section waits. The next content run that judged papers closes the
+  batch. So
   old news does not wait at the section gate. An approved section has
   no limit: it stays due for the writer until it has its candidates.
 - **`content.sectionGate.mostWaitingSections`.** The first value is
@@ -3038,9 +3162,10 @@ rules guide the writer and the person's helper.
   story that waits longer gets the status `expired` on each candidate
   that waits. So old news is not published late by accident. The
   owner has not decided if this limit stays. See decision 34.
-- **`linear.archiveAfterInDays`.** The first value is 7. The step
-  archives an issue this many days after its last change, when its
-  status is `Approved`, `Rejected` or `Expired`. Linear gives the time
+- **`linear.archiveAfterInDays`.** The first value is 7. The content
+  step archives an issue this many days after its last change, when
+  its status is `Approved`, `Written`, `Not written`, `Rejected` or
+  `Expired`. Linear gives the time
   of the last change. So the lists in
   Linear stay short, and the count of issues stays low. A person can
   restore an archived issue in Linear.
@@ -3056,31 +3181,32 @@ Three choices shape the gates. Each table holds for both gates.
 
 | Way | Good | Bad |
 | --- | --- | --- |
-| Linear issues. The owner chose this on 1 December 2026 | It reads well in a browser and on a phone. More than one person can review. Linear keeps who changed an issue, and when. Its Free plan has the API and the webhooks | A new outside service that holds the text of sections and candidates. Its plans have limits. See section 10.10 |
-| A GitHub issue for each section or candidate, approved with a label | GitHub keeps each change. The improve step design uses the same idea | A workflow must write to D1, so GitHub must hold a database token |
+| Linear issues. The owner chose this on 1 December 2026, and kept it on 2 December 2026 after a comparison with GitHub issues | It reads well in a browser and on a phone. More than one person can review. Linear keeps who changed an issue, and when. Its Free plan has the API and the webhooks | A new outside service that holds the text of sections and candidates. Its plans have limits. See section 10.10 |
+| A GitHub issue for each section or candidate, approved with a label | GitHub keeps each change. The improve step design uses the same idea. It costs nothing, and it is no new outside service | An issue is only open or closed. So the statuses of a gate need labels, which give no board, or a GitHub Project, which is one more part. GitHub gives the number of an issue, and it does not send a lost webhook again by itself. These points were not read on a page |
 | A small review page behind a login | The best way to read and change text | A new app to build, host and protect |
 
 **How a decision gets from Linear into the store:**
 
 | Way | Good | Bad |
 | --- | --- | --- |
-| A webhook to a receiver. The owner chose this on 1 December 2026 | The store holds the decision some seconds after the person made it. The step asks Linear for no decision. Later, the receiver can also start the content job, so that an approval acts in minutes | One more part to build, host and guard. A delivery can be lost. See section 10.10 |
-| The step asks Linear at the start of each run | No new part | The store learns of a decision only when the next run starts |
+| A webhook to a receiver. The owner chose this on 1 December 2026 | The store holds the decision some seconds after the person made it. No step asks Linear for a decision. The receiver also starts the write step, so that an approval acts in minutes | One more part to build, host and guard. A delivery can be lost. See section 10.10 |
+| A step asks Linear at the start of each run | No new part | The store learns of a decision only when the next run starts |
 
-A webhook alone does not make an article faster. The decision is in
-the store at once. The work that follows still waits for the next
-content run. Decision 18 sets how often the step runs.
+A webhook alone does not make an article faster: it only puts the
+decision in the store. So the receiver also starts the write step.
+The owner decided this on 2 December 2026. Section 10.10 says how the
+receiver starts it.
 
 **Where the receiver runs:**
 
 | Way | Good | Bad |
 | --- | --- | --- |
-| A new small app on Cloudflare Workers. This is the proposal | D1 is a database of Cloudflare, so a Worker reaches it with no token. A Worker is always on, and it answers in milliseconds. Linear waits 5 seconds at most. The app holds one secret and saves one table | A new app and a new repository |
+| A new small app on Cloudflare Workers. This is the proposal | D1 is a database of Cloudflare, so a Worker reaches it with no token. A Worker is always on, and it answers in milliseconds. Linear waits 5 seconds at most. The app is small: it changes rows of two tables | A new app and a new repository |
 | A new address in the MCP server | No new app | The MCP server is public, and its code only reads. A part that saves does not belong there |
 | A service in the cloud project of the pipeline | It can use the code of the pipeline | The pipeline has only jobs today. A service that starts cold can miss the 5 seconds. It reaches D1 over the internet, with a token |
 
 The tables of the store hold the id of an issue, and no other thing
-of Linear. So Linear can be replaced later, and the step keeps its
+of Linear. So Linear can be replaced later, and the steps keep their
 rules.
 
 ### 10.8 What the gates save
@@ -3091,11 +3217,9 @@ The section gate tests the benchmark:
 
 - Each row of `temporary_section_gates` with the status `approved` or
   `rejected` is a label: the yes or no of a person for a section with
-  a known news value. Section 5.6 uses the labels. The step keeps a
-  label and its answers for `content.keepAnswersInDays` days. See
+  a known news value. Section 5.6 uses the labels. The content step
+  keeps a label and its answers for `content.keepAnswersInDays` days. See
   section 6.4.
-- The label `Sample` of an issue marks the sections that were not
-  picked by their news value.
 - A comment on an issue gives the reason for a no. It stays in Linear.
 
 The article gate teaches the writer. Section 8, approach 2, uses it:
@@ -3148,13 +3272,14 @@ not part of this design.
 
 ### 10.10 How Linear and the store work together
 
-Three parts do the work of a gate:
+Four parts do the work of a gate:
 
 | Part | When it runs | What it does | What it saves |
 | --- | --- | --- | --- |
-| The content step | In each content run | Makes the issues. Reads the decisions from the store, and does the work that follows. Sets the status of an issue when the step itself closes it | `temporary_section_gates` and `articles` |
+| The content step | In the chain, each night | Makes the issues of the section gate. Closes the old batch. Archives old issues | `temporary_section_gates` |
 | Linear | All the time | Shows the issues. A person reads, changes a text, and sets a status | Nothing in the store |
-| The receiver | When Linear sends a webhook | Tests that the message is from Linear. Checks an approval of a candidate. Sets what the person decided on the row of that issue. Or it refuses the approval, and sets the issue back in Linear | The row of that issue, in `temporary_section_gates` or in `articles` |
+| The receiver | When Linear sends a webhook | Tests that the message is from Linear. Checks an approval of a candidate. Sets what the person decided on the row of that issue. Or it refuses the approval, and sets the issue back in Linear. Then it starts the write step | The row of that issue, in `temporary_section_gates` or in `articles` |
+| The write step | Some seconds after the receiver starts it. Also in the chain, each night | Does the work that follows a decision. It writes the candidates, makes the issues of the article gate, and checks an approved text. It sets the status of an issue when it closes it | `articles` |
 
 One section at the section gate, as a diagram. The article gate works
 in the same way:
@@ -3162,78 +3287,86 @@ in the same way:
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Step as content step
+    participant Content as content step
     participant D1 as D1 database
     participant Linear as Linear
     participant Owner as Owner
     participant Receiver as Receiver
+    participant Write as write step
 
-    Step->>Linear: make an issue with the status Waiting
-    Step->>D1: save the row with the status waiting
-    Note over Step: the run ends
+    Content->>Linear: make an issue with the status Waiting
+    Content->>D1: save the row with the status waiting
+    Note over Content: the run ends
     Owner->>Linear: read the issue, set the status Approved
     Linear->>Receiver: webhook: a person changed the issue
     Receiver->>D1: set the row to approved
-    Note over Step: a later run starts
-    Step->>D1: read the rows
-    Step->>Step: go on with the approved work
+    Receiver->>Write: start a run
+    Write->>D1: read the rows
+    Write->>Write: write the candidates of the approved section
+    Write->>Linear: set the issue to Written
 ```
 
 So no run waits for a person, and no part hands work to another part
-in memory. Each part reads the store and saves to the store.
+in memory. Each part reads the store and saves to the store. The
+start of the write step carries no data: the run reads the store.
 
 **The set-up in Linear.** The owner does this one time. See decisions
 20 and 26:
 
 1. One team for the two gates, such as `Content` with the key `CON`.
-2. Four statuses in that team:
+2. Six statuses in that team:
 
    | Status | Kind in Linear | Who sets it |
    | --- | --- | --- |
-   | `Waiting` | Unstarted. It is the first status of a new issue | The step |
-   | `Approved` | Completed | A person. For a story, the step |
-   | `Rejected` | Canceled | A person. For a candidate that was not chosen, the step |
-   | `Expired` | Canceled | The step |
+   | `Waiting` | Unstarted. It is the first status of a new issue | The step that makes the issue |
+   | `Approved` | Completed | A person. For a story, the write step |
+   | `Written` | Completed. On the board, it is after `Approved` | The write step, on the issue of a section |
+   | `Not written` | Canceled | The write step, on the issue of a section |
+   | `Rejected` | Canceled | A person. For a candidate that was not chosen, the write step |
+   | `Expired` | Canceled | The content step for a section. The write step for a story |
 
-3. Three labels: `Section`, `Article` and `Sample`.
+3. Two labels: `Section` and `Article`. A step sets one of them on
+   each issue that it makes. They are only for the views of point 6.
+   No decision needs a label, and D1 does not hold one.
 4. One application with the name `Govbase`, with client credentials
-   turned on. It gives the two values that the step signs in with.
+   turned on. It gives the two values that the steps sign in with.
 5. One webhook for that team, for issues and comments, to the address
    of the receiver. It gives the signing secret of the receiver.
 6. Two views, one for each gate: the issues with the label `Section`
    and the status `Waiting`, and the issues with the label `Article`
    and the status `Waiting`.
 
-The names are config values of the step, in `linear`. At the start of
-a run the step asks Linear for the ids that belong to the names. When
-a name is not there, the step sends nothing to the gates in that run,
-and logs why.
+The names are config values, in `linear`. At the start of a run, the
+content step and the write step ask Linear for the ids that belong to
+the names. When a name is not there, the step sends nothing to the
+gates in that run, and logs why.
 
-**The id of an issue.** The step makes the id of each issue itself.
-Linear's API takes an id for a new issue, in the form of a UUID. The
-step makes it from a hash of the gate and the id of the submission,
+**The id of an issue.** The step that makes an issue makes its id
+itself. Linear's API takes an id for a new issue, in the form of a
+UUID. The step makes it from a hash of the gate and the id of the
+submission,
 and for a candidate also the name of its process. This has two
 results:
 
 - The step saves the id in the row, as `issue_id`. The receiver
   finds the row by it.
-- A run that dies between the row and the issue makes no second
-  issue. The next run makes the issue with the same id. If the issue
-  is there, Linear refuses it, and nothing is lost. This was not
+- A run that dies between the row and the issue makes no second issue.
+  The next run of that step makes the issue with the same id. If the
+  issue is there, Linear refuses it, and nothing is lost. This was not
   tested. See section 21.2.
 
-**How the step signs in.** The proposal is the application of point 4,
+**How the steps sign in.** The proposal is the application of point 4,
 with a client credentials token. Facts from Linear's pages:
 
-- The step asks for a token with the two values. A token is good for
-  30 days, and it has no refresh token. So the step asks for a new
-  token at the start of a run.
+- A step asks for a token with the two values. A token is good for
+  30 days, and it has no refresh token. So each run asks for a new
+  token at its start.
 - With this token, the application is the maker of each issue,
   comment and change of status. So Linear shows `Govbase` as the
   maker, and not the owner.
 - The other way is a personal API key of the owner. A key can be
   limited to some permissions and to some teams. Then Linear shows the
-  owner as the maker, and the receiver cannot tell a change of the
+  owner as the maker, and the receiver cannot tell a change of a
   step from a change of the owner. See decision 25.
 
 **The webhook.** Facts from Linear's pages:
@@ -3257,7 +3390,7 @@ with a client credentials token. Facts from Linear's pages:
    the two differ, or the time of the message is more than one minute
    old, it answers 401 and saves nothing.
 2. It keeps only a change that a person made. The message names its
-   maker. A change that the step made has the application as its
+   maker. A change that a step made has the application as its
    maker, and the receiver drops it. So only a person changes a row
    through the receiver.
 3. For an issue, it works out a status from the kind of the Linear
@@ -3274,7 +3407,7 @@ with a client credentials token. Facts from Linear's pages:
    candidate from the bucket. It takes the description of the issue
    from the message. It runs the edit check and the slug check of
    section 10.5.
-   - When both pass, it sets the row to `approved`, and saves the
+   - When both pass, it sets the row to `checking`, and saves the
      slug in the row.
    - When one fails, it leaves the row as it is. It asks Linear to
      set the sub-issue back to `Waiting`, and to add the comment
@@ -3283,45 +3416,98 @@ with a client credentials token. Facts from Linear's pages:
    on the row with this `issue_id`, in `temporary_section_gates` or
    in `articles`.
 6. For the sub-issue of a candidate, it does one more thing. When
-   the text of the issue changed, it empties `publish_run_id`. So a
-   build leaves the article out until the step has checked the new
-   text.
+   the text of the issue changed and the row is `approved`, it sets
+   the row to `checking`. So a build leaves the article out until the
+   write step has checked the new text.
 7. For a comment on the sub-issue of a candidate, it saves the text
    as the `note` of that row.
-8. A message for an issue that no row holds changes nothing. So does
+8. **It starts the write step**, when it saved a change that needs
+   work: an approval of a section, or a change of a row of
+   `articles`. See below.
+9. A message for an issue that no row holds changes nothing. So does
    a message for a table that is not there. The same message two
    times does no harm.
-9. It answers 200.
+10. It answers 200.
 
 The receiver knows two tables and the columns that it sets. It knows
 one rule of the article gate: the two checks of an approval. It does
-not know the other rules of the gates. The step does the work that
-follows.
+not know the other rules of the gates. The write step does the work
+that follows.
 
 What the receiver needs for the two checks:
 
 - **A sign-in to Linear.** It signs in as the application `Govbase`,
-  as the step does. So Linear names the application as the maker of
+  as the steps do. So Linear names the application as the maker of
   the change, and the receiver drops the message that follows its
   own change.
 - **A binding to the bucket**, to read `draft.md`.
 - **The name of the status `Waiting`**, as a config value of its own.
 - **Time.** Linear waits 5 seconds for the answer. The receiver
-  answers 200 first, and makes its calls to Linear after that.
+  answers 200 first, and makes its calls to Linear and to Google
+  after that. A Worker can go on for up to 30 seconds after its
+  answer.
 
-A decision of a person wins over the step. The step sets `expired`
-only on a row that still waits. Two messages of Linear can arrive in
-the wrong order. The read of each run, below, repairs that.
+**How the receiver starts the write step.** The owner decided on
+2 December 2026 that the receiver starts the writer. A step of the
+pipeline runs as a job of Cloud Run, in the cloud project of the
+pipeline. Facts from the pages of Google and of Cloudflare, read on
+2 December 2026:
+
+- One request starts one run of a job: a `POST` to
+  `run.googleapis.com/v2/projects/<project>/locations/<region>/jobs/<job>:run`.
+  It gives back an operation. The page does not say if the request
+  waits for the end of the job. See section 21.2.
+- The caller needs the permission `run.jobs.run`. The role
+  `roles/run.invoker` has it. A role can be given for one job only.
+- A job gets its step name as an argument. A caller that changes the
+  argument needs one more permission, `run.jobs.runWithOverrides`.
+- A program outside Google signs in with the key of a service
+  account. It signs a short text with the key, and Google's token
+  address gives an access token for it. The token is good for one
+  hour.
+- A Worker can sign with that kind of key. A Worker can also go on
+  for up to 30 seconds after it has answered a message.
+
+The proposal:
+
+- **A job of its own for the write step**, such as
+  `govbase-pipeline-dev-write`. Its argument is `write`, so the
+  caller changes nothing. The OCR step has a job of its own in the
+  same way.
+- **A service account for the receiver.** It has the role
+  `roles/run.invoker` on that one job, and on nothing else. So its
+  key can start the write step, and it can do no other thing.
+- **The receiver answers Linear first.** Then it asks for the access
+  token, and sends the start request.
+- **The start carries no data.** The write run reads the store, and
+  takes each decision that waits there. So a start that is sent two
+  times does no harm.
+- **Many decisions in a short time.** Each one starts a run. The run
+  guard lets one write run work, and the other runs end at once. The
+  run that works reads the store again before it ends. See section
+  6.3.
+- **A start that fails.** The receiver logs it, and writes a comment
+  on the issue. The decision is in the store. The write step of the
+  next night takes it.
+
+See decision 46.
+
+A decision of a person wins over a step. A step sets `expired` only
+on a row that still waits. Two messages of Linear can arrive in the
+wrong order. The read of the chain, below, repairs that.
 
 **When a delivery is lost.** A decision that does not reach the store
-would wait in Linear with no effect. So each run asks Linear one time
-for the issues of the rows that wait. When the status in Linear is
-not the status of the row, the step sets the row from Linear. One
-case is different: a candidate that is `Approved` in Linear, with a
-row that still waits. No check ran for that approval. So the step
-sets the sub-issue back to `Waiting`, and writes a comment that asks
-the person to approve again. Then the receiver gets a new message,
-and runs its checks. The step counts each case in the metric
+would wait in Linear with no effect. So each content run, and each
+write run of the chain, asks Linear one time for the issues of its
+rows that wait. When the status in Linear is not the status of the
+row, the step sets the row from Linear. The write step comes after
+the content step in the chain, so it writes for a section that the
+content step found in this way. One case is different: a candidate
+that is `Approved` in Linear, with a row that still waits. No check
+ran for that approval. So the write step sets the sub-issue back to
+`Waiting`, and writes a comment that asks the person to approve
+again. Then the receiver gets a new message, and runs its checks.
+The step counts each case in the metric
 `govbase_pipeline_lost_reviews`, and an alarm of section 14 fires.
 The same read finds a row that waits with no issue, after a run that
 died. The step makes that issue then. This is a proposal. See
@@ -3334,7 +3520,7 @@ decision 28.
 | --- | --- | --- |
 | Requests of one application | 5,000 in an hour | A run makes a few hundred requests at most |
 | Requests with a personal API key | 2,500 in an hour | The same |
-| The size of one query | 10,000 points at most. A list counts as 50 entries when the query names no size | The step asks for lists in pages, with a named size |
+| The size of one query | 10,000 points at most. A list counts as 50 entries when the query names no size | Each step asks for lists in pages, with a named size |
 | Issues made in one call | 1 to 50. All are saved, or none | A story and its candidates are one call |
 | The Free plan | 250 issues and 2 teams. The API and the webhooks are part of it | See the count below |
 | The Basic plan | $10 for each user for each month, billed for a year. No limit on issues, and 5 teams | The lowest plan with no limit on issues |
@@ -3354,12 +3540,13 @@ archives them. One sentence on a page of Linear says that archived
 issues do not count for the limit of the Free plan. No other page that
 was read says so. So the Free plan is enough for a test with one
 process. With two processes and full queues, the count can pass 250
-in the days before the step archives. See decision 27.
+in the days before the content step archives. See decision 27.
 
 ## 11. Part F: build and publish
 
 Words used in this section:
 
+- **The step**: in this section, the publish step.
 - **Workflow**: a file in a GitHub repository that tells GitHub
   Actions what to run.
 - **Start call**: the request to GitHub that starts the publish
@@ -3379,16 +3566,18 @@ Words used in this section:
 So "build and publish" needs one new workflow in `site`, and the
 owner's choice of a host. See decision 10.
 
-### 11.2 When the step starts a build
+### 11.2 When the publish step starts a build
 
-At the end of each run, the step looks for the articles that no build
-holds:
+The publish step runs in the chain each night, after the content step
+and the write step. The owner decided this on 2 December 2026. So a
+run takes the articles that the write step finished the day before.
+In each run, it looks for the articles that no build holds:
 
 > An article waits for a build when its `publish_run_id` is empty and
 > its status is `approved` or `withdrawn`.
 
-With one such article or more, the step sends one start call. When
-GitHub accepts the call, the step saves its own run id as
+With one such article or more, the publish step sends one start call.
+When GitHub accepts the call, it saves its own run id as
 `publish_run_id` on those rows.
 
 The site shows an article by this rule. The owner decided it on
@@ -3398,23 +3587,24 @@ The site shows an article by this rule. The owner decided it on
 > `approved` and it has a `publish_run_id`.
 
 - A run sends one start call at most.
-- **No build publishes a text before its code checks.** The receiver
-  sets `approved` some seconds after a person approves. The step runs
-  the code checks in its next run, before the publish part. A row
-  with a fault goes back to waiting, so it gets no `publish_run_id`.
-  A build that runs between the approval and that run leaves the
-  article out.
-- **The step saves the run id right after the start call.** The
-  build reads the store later, because a runner must start and
+- **Only the publish step starts a build.** The receiver and the
+  write step do not. So an article that a person approves in the day
+  is live after the chain of the next night.
+- **No build publishes a text before its code checks.** A row is
+  `approved` only after the code checks of the write step. Until then
+  it is `checking`, and the publish step does not take it. A row with
+  a fault goes back to waiting.
+- **The publish step saves the run id right after the start call.**
+  The build reads the store later, because a runner must start and
   `make install` runs first. When the save fails, the build leaves
   the articles out, and the next run sends the call again.
-- With the article gate mode `none`, one run writes, approves and
-  starts the build.
-- With the article gate mode `person`, a later run starts the build.
+- With the article gate mode `none`, the write step of the chain
+  writes and approves, and the publish step of the same night starts
+  the build.
 - `publish_run_id` is emptied when a person changes an article that
-  a build holds. The receiver does it for a changed text, and the step
-  does it for a withdrawn article. So both get a new build. Until the
-  step has checked a changed text, a build leaves that article out.
+  a build holds, or takes it down. The write step does it, when it
+  has checked the changed text or has set the article to `withdrawn`.
+  So both get a new build.
 - The site build reads every article that the rule allows, not only
   the new ones. So a build that fails loses nothing: the next good
   build has them all.
@@ -3434,7 +3624,7 @@ POST /repos/govbasedev/site/actions/workflows/publish.yml/dispatches
   the `site` repository only, with the permission "Actions: write" and
   no other. It cannot read or write code. Check the exact permission
   name when this is built.
-- With no token, the step does not send the call. It logs that the
+- With no token, the publish step does not send the call. It logs that the
   build was not started, and the rows keep an empty `publish_run_id`.
   So no build shows a new article, and that includes a build by hand.
   Both committed config files hold `null` for the secret.
@@ -3456,7 +3646,8 @@ Notes on the workflow:
 
 - It has a `concurrency` group, so a second start waits for the first.
 - A run that fails sends GitHub's failure mail. The owner can start
-  the workflow again from the GitHub page, with no new content run.
+  the workflow again from the GitHub page, with no new run of the
+  pipeline.
 - The owner can also start it by hand for a build with no new
   article.
 - It holds no write key for D1 or R2.
@@ -3465,14 +3656,14 @@ Notes on the workflow:
 
 ### 11.5 What the site must change
 
-This design adds the step, the store and the start call. The pages
+This design adds the three steps, the store and the start call. The pages
 are their own change in `apps/site`, under that app's rules. The least
 that the site needs:
 
 - The data step reads the rows of `articles` that have the status
   `approved` and a `publish_run_id`, and the file `article.md` of
   each one. A row names its paper and the key of its file. So the
-  data step reads no other table of the content step.
+  data step reads no other table of this design.
 - One page for each article. It shows the headline, the standfirst and
   the body. It names the council, the meeting and its date. It links
   to the original paper. It carries the label of section 16.
@@ -3491,21 +3682,21 @@ Three facts about the site of today matter here:
 
 ### 11.6 How long until an article is live
 
-- **Both gate modes `none`.** The run that judges a section also
-  writes its article and starts the build. The article is live when
-  the build ends.
-- **Section gate mode `person`.** The next content run after the
-  approval of a section writes its candidates.
-- **Article gate mode `person`.** The next content run after the
-  approval of a candidate starts the build.
-- **The webhook saves a decision in seconds.** The work that follows
-  still waits for the next content run.
-- **The step can run on its own schedule**, more often than the
-  chain: a run with no work ends at once. The owner can also start it
-  after a review, with `bun run cloud:step:content`.
+- **A section that a person approves** has its candidates some
+  minutes later. The receiver starts the write step at once.
+- **A candidate that a person approves** is checked some minutes
+  later, in the same way.
+- **An approved article is live after the chain of the next night.**
+  The publish step runs only in the chain. The owner decided this on
+  2 December 2026.
+- **Both gate modes `none`.** The chain of one night judges a
+  section, writes its article and starts the build. The article is
+  live when the build ends.
+- **The owner can start the publish step by hand**, with
+  `bun run cloud:step:publish`, for a build before the night.
 - **The longest wait.** A section waits at the section gate until
-  the next run that judges papers. A story waits at the article gate
-  for 7 days at most. Section 10.6 has the limits.
+  the next content run that judges papers. A story waits at the
+  article gate for 7 days at most. Section 10.6 has the limits.
 
 ## 12. Config
 
@@ -3520,8 +3711,8 @@ The request names three config values:
 | "a flag" that bypasses the human gate between the article and the build | `content.articleGate.mode` | `person` or `none`. See section 10.2 |
 
 The design adds four top-level parts and five secrets. `jev`, `writer`
-and `linear` are outside services. `content` is the step. This is the
-proposal for both committed files:
+and `linear` are outside services. `content` holds the values of the
+three steps. This is the proposal for both committed files:
 
 ```yaml
 secrets:
@@ -3581,7 +3772,6 @@ linear:
   labels:
     section: Section
     article: Article
-    sample: Sample
   archiveAfterInDays: 7
   retryStatuses:
     - 429
@@ -3628,11 +3818,9 @@ Two more parts are long texts, so they are not shown here:
 
 Notes on the config:
 
-- **`writer.mostSections` is the cap of one run.** It counts
+- **`writer.mostSections` is the cap of one write run.** It counts
   sections, not candidates: for each section, each process writes one
-  candidate. With 0, the writer does not start, and the step only
-  judges. This is not a second kind of run: every run does the same
-  work up to its caps.
+  candidate. With 0, the writer does not start.
 - **`writer.facts` is the model of the facts request.** It is a
   model of Anthropic. Every process gets its fact list. `writer.url`
   and `writer.processes` are for OpenAI. See section 9.6.
@@ -3652,7 +3840,8 @@ Notes on the config:
   is an example. With no published article, a request has no example.
 - **`content.mostPartTokens` is the size of a part.** A section
   with more counted tokens of text is cut. A part file holds the text
-  of each part, so a new value changes no part that the step saved.
+  of each part, so a new value changes no part that the content step
+  saved.
 - **`content.mostJudgedSections` counts requests.** A section that
   was cut counts one time for each of its parts.
 - **`content.keepAnswersInDays` is the life of the answers.** The
@@ -3665,21 +3854,25 @@ Notes on the config:
   mode `person`, they only choose the warnings that an issue shows.
   The two first-look limits are the exception: they act in both
   modes, and only with the value `passed`.
-- **The names in `linear` are the names in Linear.** The step asks
+- **The names in `linear` are the names in Linear.** A step asks
   Linear for the ids that belong to them at the start of a run. A
   status or a label that the owner renames in Linear must get the same
   new name here.
 - **A missing key stops one part only.** With no `secrets.jev.apiKey`
-  the step stops with `StepNotReady` and says why. It is the last
-  step, so it holds back no other step. With no `secrets.writer.apiKey`
-  or no `secrets.writer.factsApiKey` the step judges and writes
-  nothing. With no `secrets.linear` values,
-  the step sends nothing to a gate that is in use, so nothing passes
-  that gate. With no `secrets.content.siteToken` it starts no build.
+  the content step stops with `StepNotReady` and says why. The chain
+  stops there, so the write step and the publish step do not run in
+  that chain. The receiver can still start the write step. With no
+  `secrets.writer.apiKey` or no `secrets.writer.factsApiKey` the
+  write step writes nothing. With no `secrets.linear` values, no step
+  sends an issue to a gate that is in use, so nothing passes that
+  gate. With no `secrets.content.siteToken` the publish step starts
+  no build.
 - **The receiver has its own config.** It is another app. It holds
   the signing secret of the webhook, the two sign-in values of the
-  Linear application, and the name of the status `Waiting`. It holds
-  no other value of this section.
+  Linear application, and the name of the status `Waiting`. To start
+  the write step, it also holds the key of its service account, and
+  the names of the cloud project, the region and the job. It holds no
+  other value of this section.
 - **The question texts and the house style are config.** The pipeline
   rule says that a value an operator can change is config, and a list
   of phrases is its own example. They cannot be text in `src/` for a
@@ -3703,14 +3896,16 @@ Following the pipeline's `AGENTS.md`:
 
 | Place | Change |
 | --- | --- |
-| `src/domain/buildContentStep/` | The step: the due rule, the code filter, the caps, the rules of the two gates and the publish rule. It yields `ListStoreReader`, `ParseStoreReader`, `OcrStoreReader`, `ContentStoreReader`, `ContentStoreWriter`, `JudgmentClient`, `FactFinder`, `ArticleWriter`, `ReviewBoard` and `SiteStarter` |
+| `src/domain/buildContentStep/` | The content step: the due rule, the code filter, the caps and the rules of the section gate. It yields `ListStoreReader`, `ParseStoreReader`, `OcrStoreReader`, `ContentStoreReader`, `ContentStoreWriter`, `JudgmentClient` and `ReviewBoard` |
+| `src/domain/buildWriteStep/` | The write step: which sections are due for the writer, the order of the requests, the checks, the rules of the article gate, and the last read before a run ends. It yields `ListStoreReader`, `ContentStoreReader`, `ContentStoreWriter`, `JudgmentClient`, `FactFinder`, `ArticleWriter` and `ReviewBoard` |
+| `src/domain/buildPublishStep/` | The publish step: the publish rule. It yields `ContentStoreReader`, `ContentStoreWriter` and `SiteStarter` |
 | `src/domain/buildGateIssue/` | Pure code: the title, the description, the labels and the place of each issue, for a section, a story and a candidate. It also makes the table of approval rates, and it takes every image out of a text. It also makes the slug of a candidate from its headline |
 | `src/domain/readApprovalRates/` | Pure code: the rows of `temporary_writer_processes` and of `articles` give the decided count, the chosen count and the approval rate of each process, past and present. The report tool calls it too |
 | `src/domain/buildSectionParts/` | Pure code: it cuts the text of a large section into parts, at the ends of paragraphs |
 | `src/domain/buildSectionState/` | Pure code: the state and the questions for one part |
 | `src/domain/readNewsValue/` | Pure code: the answers and the weights give the news value of a section. It also names each limit that the section does not pass. The report tool calls it too |
 | `src/domain/buildArticlePrompt/` | Pure code: the parts of each writer request, from the source, the house style and the examples |
-| `src/domain/readArticleFaults/` | Pure code: the code checks of a draft against its source. The step also runs it on a text that a person changed in Linear |
+| `src/domain/readArticleFaults/` | Pure code: the code checks of a draft against its source. The write step also runs it on a text that a person changed in Linear |
 | `src/infrastructure/createContentStore/` | `ContentStoreReader` and `ContentStoreWriter`. It makes the five tables and the three indexes at the start of a run. It reads and saves them through `RowSaver`, and it deletes the old answer rows and gate rows. It reads and saves the part files and the article files through `FileBucket`. It also makes the hash of the question texts for the run report, and the id of each submission and of each issue, because domain code names no host runtime |
 | `src/infrastructure/createReviewBoard/` | The `ReviewBoard` tag. It is the client for Linear. It signs in, reads the ids of the team, the statuses and the labels, makes issues, sets a status, writes a comment, reads issues and archives an issue. It sends a request again after a busy reply. A test runs it against a real local server |
 | `src/infrastructure/createJudgmentClient/` | The `JudgmentClient` tag, as the old judge step had it. It sends one request to Jev, and sends it again after a busy reply. A refusal for size is its own result, and not a failure. A test runs it against a real local server |
@@ -3718,38 +3913,44 @@ Following the pipeline's `AGENTS.md`:
 | `src/infrastructure/createArticleWriter/` | The `ArticleWriter` tag. It sends one request to OpenAI and gives back the reply. The order of the requests is domain code. See section 9.6 for the client |
 | `src/infrastructure/createSiteStarter/` | The `SiteStarter` tag. It sends the start call. A test runs it against a real local server |
 | `src/infrastructure/createOcrStore/` | One new reader method that reads the text of a `scan_sections/` file. `ParseStoreReader.readSectionText` does this today for the other folder. The improve step design needs the same method |
-| `src/infrastructure/createPipelineConfig/` | `content` joins `RunStepSchema`. The parts `jev`, `writer`, `linear` and `content`, and the five secrets. It refuses a list of processes with no entry, with more than two entries, or with one name two times |
-| `src/infrastructure/createRunContext/` | A run id for `content` |
+| `src/infrastructure/createPipelineConfig/` | `content`, `write` and `publish` join `RunStepSchema`. The parts `jev`, `writer`, `linear` and `content`, and the five secrets. It refuses a list of processes with no entry, with more than two entries, or with one name two times |
+| `src/infrastructure/createRunContext/` | A run id for each of the three steps |
 | `src/domain/runSteps/` | The new tags and config parts join `StepNeeds` |
 | `index.ts` | `buildContentStep` at the end of `allSteps`, and the five new layers |
-| `package.json`, `tools/cloud/` | `dev:step:content`, `cloud:step:content`, and `content` at the end of `runChain.sh`. One new dependency for the LLM client |
+| `package.json`, `tools/cloud/` | The scripts `dev:step:` and `cloud:step:` for `content`, `write` and `publish`. The three steps at the end of `runChain.sh`, in that order. A cloud job of its own for the write step, which the receiver starts. Two new dependencies, for the two LLM clients |
 | `tools/stores/` | `readContentReport.mjs`, with its `store:` script. It only reads. `readRunReport.mjs` also prints the counts of the five tables |
-| `tools/structure/stepsOwnTheirStores.test.mjs` | `content` joins the step order and the store tags |
+| `tools/structure/stepsOwnTheirStores.test.mjs` | The three steps join the step order and the store tags |
 | `grafana/` | A board `pipeline-content.json`, and the alarms of section 14 |
 | `test/` | A test for each new maker at the mirrored path, with coverage of 100% |
 | `README.md`, `AGENTS.md` | The new step. The new store. `createContentStore` joins the makers that may yield `FileBucket` |
 | `apps/site` | `publish.yml`, the read of `articles`, and the article pages. Its own change, on a branch with the same name |
-| `apps/gate`, a new app | The receiver of section 10.10. It is a Cloudflare Worker with one address, a binding to the `govbase` database, a binding to the bucket, and three secrets. It tests the signature of each message of Linear, and sets the decision of a person on a row of `temporary_section_gates` or `articles`. For an approval of a candidate, it first runs the edit check and the slug check. When one fails, it sets the issue back to `Waiting` in Linear, and writes a comment with the reason. It has its own `AGENTS.md`, `README.md`, `Makefile`, tests and deploy, as the workspace rules say for a new app. It holds no code of the pipeline. The name is a proposal. See decision 24 |
+| `apps/gate`, a new app | The receiver of section 10.10. It is a Cloudflare Worker with one address, a binding to the `govbase` database, a binding to the bucket, and four secrets. It tests the signature of each message of Linear, and sets the decision of a person on a row of `temporary_section_gates` or `articles`. For an approval of a candidate, it first runs the edit check and the slug check. When one fails, it sets the issue back to `Waiting` in Linear, and writes a comment with the reason. After a decision that needs work, it starts the write step, with the key of a service account that can run only that job. It has its own `AGENTS.md`, `README.md`, `Makefile`, tests and deploy, as the workspace rules say for a new app. It holds no code of the pipeline. The name is a proposal. See decision 24 |
 
-The step is the last step of the chain:
+The three steps are the last steps of the chain:
 
-`list → read → parse → ocr → index → content`
+`list → read → parse → ocr → index → content → write → publish`
 
-- It runs after parse and OCR, as the owner asked.
-- A step that is not ready stops the chain. As the last step,
-  `content` never holds back the index step, which the MCP server
-  needs.
-- It has no rounds and no shares. In the cloud it is one task.
+- They run after parse and OCR, as the owner asked.
+- A step that is not ready stops the chain. As the last steps, the
+  three never hold back the index step, which the MCP server needs.
+  A content step that is not ready holds back the write step and the
+  publish step of that night.
+- The write step also runs outside the chain, when the receiver
+  starts it.
+- Each one has no rounds and no shares. In the cloud each one is one
+  task.
 - If the improve step is built too, `content` goes before it. See
   decision 1.
 
-The readiness check of the step, which only reads:
+The readiness check of each step, which only reads:
 
-| Result | When |
-| --- | --- |
-| `StepReady` | One of these is true: a paper is due, a review is new, a section is due for the writer, a story waited too long, or an article waits for a build. A new batch for the section gate needs a due paper, so it is part of the first case |
-| `StepHasNoWork` | None of them is true |
-| `StepNotReady` | A store cannot be read. Or a paper is due and `secrets.jev.apiKey` is not set |
+| Step | `StepReady` when | `StepNotReady` when |
+| --- | --- | --- |
+| `content` | A paper is due. A new batch for the section gate needs a due paper, so it is part of this case | A store cannot be read. Or a paper is due and `secrets.jev.apiKey` is not set |
+| `write` | A candidate has the status `checking`, a section is due for the writer, a story waited too long, or a person rejected a published article | A store cannot be read |
+| `publish` | An article waits for a build | A store cannot be read |
+
+With none of these, the result is `StepHasNoWork`.
 
 ## 14. Failures, metrics and alarms
 
@@ -3764,21 +3965,24 @@ for the same section again.
 
 | Log line | When | What happens next |
 | --- | --- | --- |
-| `Content read failed: <where>: <reason>` | A store cannot be read | The step ends with `StepNotReady` |
+| `Content read failed: <where>: <reason>` | A store cannot be read. The write step and the publish step log the same line with their own name first | The step ends with `StepNotReady` |
 | `Content judge failed: <documentId>: <reason>` | A Jev request still fails after its tries, or a reply does not have the answers. A refusal for size is not a failure: see section 5.7 | The paper is not saved. It stays due until the next parse or OCR run |
 | `Content save failed: <documentId>: <reason>` | The rows of one paper or one article were not saved | The paper stays due until the next parse or OCR run. The section stays due |
-| `Content write failed: <documentId>: <position>: <reason>` | An LLM request still fails after its tries | No row is saved. The next run tries the section again while it is due for the writer |
-| `Content start failed: <status>: <reason>` | GitHub did not take the start call | The articles keep an empty `publish_run_id`, so no build shows them. The next run sends the call again |
+| `Write failed: <documentId>: <position>: <reason>` | An LLM request still fails after its tries | No row is saved. The next write run tries the section again while it is due for the writer |
+| `Publish start failed: <status>: <reason>` | GitHub did not take the start call | The articles keep an empty `publish_run_id`, so no build shows them. The publish step of the next night sends the call again |
 | `Content board failed: <what>: <reason>` | Linear did not take a request after its tries, or a name of the config is not in Linear | The state in the store does not change. The next run tries again. A section or a story with no issue waits, and no person can review it until the issue is made |
 | `Content review lost: <issue id>` | A run found a status in Linear that the row does not have | The step sets the row from Linear. See section 10.10 |
+| `Write start failed: <issue id>: <reason>`, in the log of the receiver | Google did not take the start request of the receiver | The decision is in the store. The receiver writes a comment on the issue. The write step of the next night takes the decision |
 
 The receiver is another app, and it has its own log. It logs each
 message that it refuses and each approval that it refuses, with the
-reason. It logs each save and each call to Linear that fails.
+reason. It logs each save, each call to Linear and each start of the
+write step that fails.
 When a save fails, it does not answer 200, so Linear sends the message
 again.
 
-Each run logs one report at its end: the papers judged, the sections
+Each run logs one report at its end, with the lines of its own step.
+The three steps together report: the papers judged, the sections
 judged, the sections that were cut into parts, the parts that Jev
 refused, the sections by band of news value, the sections that wait at
 the section gate, the articles by status and by process, the approval
@@ -3819,6 +4023,9 @@ Alarms:
 
 - A start call fails in three runs in a row. The usual cause is a
   token that expired.
+- A section is `approved` and has no candidate one hour later. The
+  usual cause is a start of the write step that failed, or a key of
+  the receiver that expired.
 - No Jev request is answered in a run that had due papers.
 - The count of waiting stories is at its cap for three days.
 - The section gate mode is `person`, sections wait, and no section
@@ -3872,8 +4079,8 @@ What limits the cost:
   stories wait. So the cost follows the speed at which the owner
   reads.
 - A run starts one build at most.
-- With `writer.mostSections` at 0, the cost of the step is the Jev
-  judge alone.
+- With `writer.mostSections` at 0, the cost of the three steps is
+  the Jev judge alone.
 
 ## 16. Access and safety
 
@@ -3900,10 +4107,11 @@ article is public.
 | `secrets.writer.apiKey` | The draft request and the edit request. It is an API key of an OpenAI platform account | The pipeline's config secret | Calls to OpenAI's API |
 | `secrets.writer.factsApiKey` | The facts request. It is an API key of Anthropic | The pipeline's config secret | Calls to Anthropic's API |
 | `secrets.content.siteToken` | The start call | The pipeline's config secret | Start a workflow in `site`. Nothing else |
-| `secrets.linear.clientId` and `secrets.linear.clientSecret` | The requests of the step to Linear | The pipeline's config secret | Read and make issues and comments as the application `Govbase`. The owner limits the application to the team of the gates |
+| `secrets.linear.clientId` and `secrets.linear.clientSecret` | The requests of the content step and the write step to Linear | The pipeline's config secret | Read and make issues and comments as the application `Govbase`. The owner limits the application to the team of the gates |
 | The signing secret of the webhook | The receiver | A secret of the receiver's Worker | It proves that a message is from Linear. It gives no access to Linear |
 | The binding to the `govbase` database | The receiver | The config of the receiver's Worker | Read and write the database. The code changes rows of `temporary_section_gates` and `articles` only, and only the columns of section 10.10 |
 | The sign-in values of the Linear application | The receiver | Secrets of the receiver's Worker | Set a status and write a comment as the application `Govbase` |
+| The key of the receiver's service account | The receiver | A secret of the receiver's Worker | Start the job of the write step. Nothing else: the account has one role, on that one job |
 | The binding to the bucket | The receiver | The config of the receiver's Worker | Read the bucket. The code reads `draft.md` files only |
 | D1 read token and R2 read keys | The publish workflow | `site` Actions secrets | Read the `govbase` database and bucket. No write |
 | The key of the host | The publish workflow | `site` Actions secrets | Publish the site |
@@ -3931,8 +4139,9 @@ can do:
   acts on the text of a paper. How to do this in Linear was not read.
 - The receiver acts only on a message with a correct signature. It
   uses three things of a message: the id of the issue, the kind of its
-  status and the names of its labels. It saves the text of a comment
-  as a note, and it does nothing else with it.
+  status and the maker of the change. For an approval of a candidate,
+  it also compares the description with the draft. It saves the text
+  of a comment as a note, and it does nothing else with it.
 - TypeSafe says that text in the state can also push an answer of
   Jev. So the safety questions are one guard of several, and not the
   only one.
@@ -3947,17 +4156,17 @@ from the local computer, and that all such requests go through the
 browser or the relay service. This design makes no such request from
 any place:
 
-- The step reads D1 and R2. It calls Jev, Anthropic, OpenAI, Linear
-  and GitHub. None of them is a source.
+- The three steps read D1 and R2. They call Jev, Anthropic, OpenAI,
+  Linear and GitHub. None of them is a source.
 - The writer has no tool, so it cannot open a link that a paper
   holds.
 - The publish workflow reads D1 and R2 only.
-- The receiver gets messages from Linear and saves to D1. It sends no
-  request.
+- The receiver gets messages from Linear and saves to D1. It calls
+  Linear and Google Cloud. Neither is a source.
 - An issue in Linear holds text of a paper. An image in that text
   would make the browser of the reviewer ask the council's address
-  for the image. So the step takes every image out of a text before
-  it sends the text to Linear.
+  for the image. So a step takes every image out of a text before it
+  sends the text to Linear.
 - An issue links to the council's file. A person who opens that link
   does what any reader of the site does.
 - An article page links to the council's paper. A link in a page is
@@ -4002,8 +4211,8 @@ What follows for the design:
 - The checks of facts are a legal guard, and not only a guard of
   quality.
 - A wrong article must be easy to correct or to take down. A person
-  does both in Linear, and the next run starts a new build. See
-  section 10.5.
+  does both in Linear, and the publish step of the next night starts
+  a new build. See section 10.5.
 - Linear is one more outside service that holds text. It gets the
   text of sections, which is public, and the text of candidates, which
   is not public before an approval. Where Linear keeps its data was
@@ -4096,27 +4305,27 @@ Words used in this section: none.
 | --- | --- | --- |
 | Each step has one kind of run. Ask the owner before a config value makes runs differ | Pipeline `AGENTS.md` | Every run does the same work up to its caps. Three values change what a run does: `content.sectionText`, `content.sectionGate.mode` and `content.articleGate.mode`. The owner asked for all three in the request. Decisions 5 and 15 confirm them |
 | The owner chooses every table and column | Pipeline `AGENTS.md` | The five tables and the three indexes. The owner decided on 1 December 2026: `temporary_section_submissions` with a text key of its own, `temporary_section_answers`, the form of `temporary_section_gates`, the start `temporary_` in the names of the four working tables, and that `articles` has no foreign key. The other columns of `temporary_writer_processes` and `articles` are a proposal. See decision 3. The change of section 19.1 renames no table |
-| Every step owns its rows, and nothing in a store has two writers | Pipeline `AGENTS.md` | The step saves the five tables. The receiver changes rows of `temporary_section_gates` and `articles` when a person decides in Linear. So these two tables have two writers. The owner decided this on 1 December 2026, and the rule text gets this exception |
-| A list run makes every table of the database when it starts | Pipeline `AGENTS.md` and `README.md` | The content step makes its five tables itself, at the start of each run. So the list store holds no table of the content step, and a dropped table is back at the next content run. The rule text gets this exception. See section 6.4 and decision 40 |
+| Every step owns its rows, and nothing in a store has two writers | Pipeline `AGENTS.md` | The three steps save the five tables. The content step and the write step each save their own tables. The publish step saves `publish_run_id` on a row of `articles`. The receiver changes rows of `temporary_section_gates` and `articles` when a person decides in Linear. So these two tables have more than one writer. The owner decided this on 1 December 2026, and the rule text gets this exception |
+| A list run makes every table of the database when it starts | Pipeline `AGENTS.md` and `README.md` | The three steps make the five tables themselves, at the start of a run. So the list store holds no table of this design, and a dropped table is back at the next run of one of the three steps. The rule text gets this exception. See section 6.4 and decision 40 |
 | No step keeps a history in a bucket. A file key holds no version | Pipeline `AGENTS.md` | `draft.md` beside `article.md` is a small history. It needs the owner's yes. See decision 4 |
 | Only three store makers yield `FileBucket` | Pipeline `AGENTS.md` | `createContentStore` is one more. The rule text changes with the code |
-| A step reads only the stores of earlier steps, through their readers | Pipeline `AGENTS.md` | The step reads the list, parse and OCR stores through their readers. The structure test gets the new step |
-| Steps hand work to each other only through their stores | Pipeline `AGENTS.md` | The parts of this step do the same with each other. The receiver does the same: it saves a review, and the step reads it in a later run. See sections 2 and 10.10 |
+| A step reads only the stores of earlier steps, through their readers | Pipeline `AGENTS.md` | The three steps read the list, parse and OCR stores through their readers. The write step and the publish step read the content store through its reader. The structure test gets the new steps |
+| Steps hand work to each other only through their stores | Pipeline `AGENTS.md` | The three steps do the same with each other. The receiver does the same: it saves a review, and the write step reads it. The start of the write step carries no data. See sections 2 and 10.10 |
 | A new app gets its own repository, `AGENTS.md`, `README.md` and `Makefile`. No code is imported across apps | Workspace `AGENTS.md`, rule 4 and "Adding an app" | The receiver is a new app. It holds no code of the pipeline. It knows two tables, `temporary_section_gates` and `articles`, and the form of a message of Linear. It has its own code for the edit check and the slug check |
 | A value that an operator can change is config. No banned word in a string of `src/` | Pipeline `AGENTS.md` | The question texts and the house style are config. See decision 7 |
 | No request to a source from the local computer | Workspace `.claude/AGENTS.md` | No part makes such a request. See section 16.3 |
 | One `README.md` in each app, and no other documentation | Workspace `AGENTS.md`, rule 8 | The house style and the prompts are config, not markdown files. Both READMEs get the new parts |
 | A change that spans apps is one branch for each app, with the same name | Workspace `AGENTS.md`, rule 5 | One branch in `pipeline`, one in `site` and one in the app of the receiver |
 | An agent adds no comments to code, and uses the `reviewer` agent after a code change | Workspace `AGENTS.md`, rules 9 and 11 | They apply to the build of this design |
-| No backwards compatibility | Workspace `AGENTS.md`, rule 12 | The content step adds a step, five tables, new files and one new app. It removes nothing, so nothing stops working. The change that comes first is different: it renames two folders. Section 19.1 says what stops working, and what the owner decides |
+| No backwards compatibility | Workspace `AGENTS.md`, rule 12 | This design adds three steps, five tables, new files, one cloud job and one new app. It removes nothing, so nothing stops working. The change that comes first is different: it renames two folders. Section 19.1 says what stops working, and what the owner decides |
 | Generated data is never committed. The repository holds no markdown pages | Site `AGENTS.md` | The article files are generated data in `src/data/`. An Astro page renders them, as it renders the papers |
 | Every page goes through `SitePage.astro`. The design is Starlight's | Site `AGENTS.md` | The article page follows both. Its design is the site's own change |
 | The pipeline tables are read by the MCP server | Pipeline `AGENTS.md` | No table of today changes shape. The MCP server does not read the new tables |
 
 One more fact matters for the order of a deploy. The site's data step
-stops on a table that is not there. The content step makes its five
-tables at the start of a run. So the pipeline change is deployed, and
-one content run starts, before the site change reads `articles`.
+stops on a table that is not there. Each of the three steps makes the
+five tables at the start of a run. So the pipeline change is deployed,
+and one content run starts, before the site change reads `articles`.
 
 ## 18. Risks and limits
 
@@ -4137,7 +4346,7 @@ Words used in this section: none.
    numbers and quotes exactly. They do not see a sentence that leaves
    out a condition and so misleads. The Jev check lowers this risk and
    does not remove it. The article gate is the main guard.
-4. **The step does not know what a meeting decided.** The pipeline
+4. **The content step does not know what a meeting decided.** The pipeline
    lists meetings up to today. A report for a meeting says what was
    proposed. The result is in the minutes, which often come weeks
    later, as another paper. So one matter can give two articles: one
@@ -4148,15 +4357,15 @@ Words used in this section: none.
    articles can say the same thing. A person at a gate catches this
    today. A later fix is a Jev question that compares a section with
    the last headlines of the same council.
-6. **Half of the papers have no heading.** For them the section is
-   the whole paper. The step cuts a large section into parts by size,
-   and not by meaning. So a part can start in the middle of a matter,
-   and one matter can be in two parts. The improve step works on the
-   cuts of the papers themselves.
-7. **A scanned paper waits for its scan.** The step judges it in the
-   run in which its scan is finished. A paper whose scan never
+6. **Half of the papers have no heading.** For them the section is the
+   whole paper. The content step cuts a large section into parts by
+   size, and not by meaning. So a part can start in the middle of a
+   matter, and one matter can be in two parts. The improve step works
+   on the cuts of the papers themselves.
+7. **A scanned paper waits for its scan.** The content step judges it
+   in the run in which its scan is finished. A paper whose scan never
    finishes is never judged.
-8. **A paper has one chance.** The step judges only the papers of
+8. **A paper has one chance.** The content step judges only the papers of
    the most recent parse run and OCR run. A paper that no content run
    judges before the next parse or OCR run is never judged. This
    happens when the content step does not run, when a run dies, and
@@ -4164,10 +4373,10 @@ Words used in this section: none.
    first content run are never judged. The design has no way to judge
    an older paper.
 9. **A paper is judged one time.** If a later SDK reads a paper
-   better, the step does not judge it again. A paper that is parsed
-   again while its section waits at the section gate gets no article.
-   To judge a paper again by hand, delete its answer rows and its
-   gate row, and then its submissions. This works only while its
+   better, the content step does not judge it again. A paper that is
+   parsed again while its section waits at the section gate gets no
+   article. To judge a paper again by hand, delete its answer rows and
+   its gate row, and then its submissions. This works only while its
    parse or OCR run is the most recent one. A paper with a row in
    `articles` gets no second article.
 10. **The voice needs the owner.** The examples come only from
@@ -4191,7 +4400,7 @@ Words used in this section: none.
 15. **Tokens and keys expire or run out of credit.** The alarms of
     section 14 fire when the start call or the Jev requests fail.
 16. **All tasks and tools share one D1 call limit**, 1,200 calls in
-    five minutes. The saves of the step go through the row saver with
+    five minutes. The saves of the steps go through the row saver with
     its own gap.
 17. **The cost of the writer can surprise.** The thinking of the
     model is billed as output, and a large source costs more. The cap
@@ -4202,16 +4411,17 @@ Words used in this section: none.
     is in the list, with a warning. The person at the gate is the
     guard at that point. The checks of the draft still run.
 20. **The section gate holds 30 sections, and the store holds more.**
-    The step sends the highest news value first. A good section that
-    is not among the 30 of its batch gets no issue, so no person sees
-    it. The samples of section 5.6 show how often this happens.
+    The content step sends the highest news value first. A good
+    section that is not among the 30 of its batch gets no issue, so no
+    person sees it. The samples of section 5.6 show how often this
+    happens.
 21. **The section gate shows what the benchmark rates high.** A story
     that the benchmark rates low is seen only as a sample.
 22. **The change of section 19.1 moves every stored section file.**
     Until the files are under the new names, the new code finds no
     text.
 23. **Linear is one more service that the gates depend on.** When
-    Linear is down, the step makes no issue and no person can review.
+    Linear is down, no step makes an issue and no person can review.
     Nothing is lost: each state is in the store, and the next run goes
     on. When Linear changes its API or its prices, the gates change
     with it. The facts were read on 1 December 2026.
@@ -4224,10 +4434,10 @@ Words used in this section: none.
     can approve a section or a candidate. So the secret is kept as a
     secret of the Worker, and the owner can change it in Linear.
 26. **Linear can write a text in its own way.** A person changes a
-    candidate in the editor of Linear. The step reads the text back as
-    markdown. It was not tested if a text that nobody changed comes
-    back the same. The step counts changed words, so a change of form
-    alone does not count as an edit.
+    candidate in the editor of Linear. The write step reads the text
+    back as markdown. It was not tested if a text that nobody changed
+    comes back the same. The write step counts changed words, so a
+    change of form alone does not count as an edit.
 27. **An A/B test costs two times as much.** Two processes cost
     about two times as much as one, and the owner reads two candidates
     for one story.
@@ -4243,14 +4453,14 @@ Words used in this section: none.
     a rate can keep itself high. The edit share is a second measure
     that this does not touch as much.
 30. **The Free plan of Linear holds 250 issues.** An A/B test with
-    full queues can need more. Then the step cannot make an issue, and
+    full queues can need more. Then a step cannot make an issue, and
     the gates take nothing new. See decision 27.
 31. **One run is the time to review a section.** The section gate
     holds the sections of the most recent run only. With a run each
     night, a section that nobody reviews that day leaves the gate.
     After a weekend, two batches have gone. A person can still open an
-    expired issue and approve it, until the step archives it after 7
-    days.
+    expired issue and approve it, until the content step archives it
+    after 7 days.
 32. **The size of a batch follows the run.** A run that judged three
     papers sends three sections at most, and it still closes the batch
     before it.
@@ -4276,20 +4486,21 @@ Words used in this section: none.
     picks one matter for the article. See decision 37.
 37. **A drop of a working table has a cost for the owner.** It changes
     nothing on the site. But a drop of `temporary_section_submissions`
-    makes the step judge the papers of the most recent parse run and
-    OCR run again, and their sections can come back to the section
-    gate. A drop of `temporary_writer_processes` loses the
+    makes the content step judge the papers of the most recent parse
+    run and OCR run again, and their sections can come back to the
+    section gate. A drop of `temporary_writer_processes` loses the
     descriptions of past processes. See section 6.4.
 38. **A build can leave out an article for a time.** The site reads
     a row only when it is `approved` and has a `publish_run_id`. The
-    receiver empties that value when a person changes the text of a
-    published article. A build before the next content run then
-    leaves the article out. With no token for the start call, no
-    article gets the value, so no build shows a new article. See
-    section 11.2.
+    receiver sets the row to `checking` when a person changes the
+    text of a published article. While the row is not `approved`, a
+    build leaves the article out. With no token for the start call,
+    no article gets a `publish_run_id`, so no build shows a new
+    article. See section 11.2.
 39. **The receiver is needed for each approval of an article.** When
-    the receiver is down, no approval passes. The step sets each such
-    issue back, and asks the person to approve again.
+    the receiver is down, no approval passes. The write step of the
+    next night sets each such issue back, and asks the person to
+    approve again.
 40. **The writer needs two providers.** The facts request goes to
     Anthropic, and the writing requests go to OpenAI. So there are two
     keys and two bills, and the text of a section goes to two
@@ -4297,6 +4508,23 @@ Words used in this section: none.
 41. **Both candidates share one fact list.** A fact that the list has
     wrong, or does not have, is wrong or absent for both processes.
     The checks of section 9.4 compare each draft with the source.
+42. **An article is live one night after its approval.** Only the
+    publish step starts a build, and it runs in the chain each night.
+    An article that a person approves in the morning waits for the
+    night. The owner can start the publish step by hand.
+43. **The receiver holds a key of the cloud project.** The key can
+    start the job of the write step, and nothing else. A person who
+    gets the key can start write runs. A write run acts only on the
+    decisions in the store, a run with no work ends at once, and the
+    caps of the config limit what one run costs.
+44. **A start of the write step can be missed.** The start request
+    can fail. A decision can also arrive after the last read of a
+    write run that then ends. In both cases the decision waits for
+    the next write run: the run of the next decision, or the run of
+    the next night.
+45. **A content step that is not ready stops the chain.** Then the
+    write step and the publish step do not run that night, so no
+    build starts. The receiver can still start the write step.
 
 ## 19. Order of work
 
@@ -4307,28 +4535,32 @@ Words used in this section: none.
 2. **Linear and the receiver.** The owner sets up Linear, as in
    section 10.10. The receiver is built and deployed as a new app.
    Test it with a row and an issue that a person makes by hand: the
-   row must have the new status some seconds later. This step also tests the
-   points of section 21.2 that name Linear.
-3. **Pipeline: the store and parts A, B and C.** The five tables, the
+   row must have the new status some seconds later. This step also
+   tests the points of section 21.2 that name Linear.
+3. **Pipeline: the store and parts A, B and C.** The content step:
+   the five tables, the
    Jev client, the state, the questions and the benchmark, the report
    and the metrics, the client for Linear, and the section gate.
-   `writer.mostSections` is 0, so no article is written. Run it for
-   some days and read the reports.
+   The write step is not built yet, so no article is written. Run it
+   for some days and read the reports.
 4. **Calibrate.** The owner reviews sections at the section gate in
    Linear, from the top of the list and from the samples. Fix the
    questions, and set the weights and the limits from the report. See
    section 5.6.
 5. **The house style.** The owner rewrites the starter rules of
    section 22. The examples come later, from the published articles.
-6. **Pipeline: parts D and E.** The writer with its processes, the
-   checks and the article gate, with both gate modes `person`. Nothing
-   is published yet. The owner chooses among the candidates in Linear.
+6. **Pipeline: parts D and E.** The write step: the writer with its
+   processes, the checks and the article gate, with both gate modes
+   `person`. Its cloud job, the service account of the receiver, and
+   the start of the write step in the receiver. Nothing is published
+   yet. The owner chooses among the candidates in Linear.
    The approval rates and the edit shares show how good each process
    is.
 7. **Site: the article page and the publish workflow.** The read of
    `articles`, the page, the label, `publish.yml`, and the host that
    the owner chose.
-8. **Pipeline: part F.** The start call and the GitHub token.
+8. **Pipeline: part F.** The publish step, the start call and the
+   GitHub token.
 9. **Later.** More processes, such as a model of another provider or
    an agent with skills. The fine-tune test. The bypass of the section
    gate, and then the bypass of the article gate, each by its rule of
@@ -4411,18 +4643,18 @@ file inside the bucket. This was not tested.
 
 Words used in this section: none.
 
-Decisions 2, 6, 14, 21, 22, 30, 33, 39, 41, 42 and 43 are decided.
-Their rows stay in the table, so that the numbers of the other
-decisions do not change. The 33 other decisions are open.
+Decisions 2, 6, 14, 18, 21, 22, 30, 33, 39, 41, 42, 43 and 45 are
+decided. Their rows stay in the table, so that the numbers of the
+other decisions do not change. The 36 other decisions are open.
 
 | # | Decision | Proposal |
 | --- | --- | --- |
-| 1 | The name of the step, and its place in the chain | `content`, as the last step. If the improve step is built too, `content` goes before it, because a problem in `improve` must not stop the articles |
-| 2 | The rule for "new" | Decided on 1 December 2026: a paper is due when the most recent parse run or the most recent OCR run finished its text, its meeting is at most 30 days ago, and it has no submission. The step never goes back to the papers of an older run. The section gate holds only the sections of the most recent run that judged papers. An approval of a person stays, from any run. See sections 4.1, 4.2 and 10.3 |
+| 1 | The names of the steps, and their place in the chain | `content`, `write` and `publish`, as the last three steps, in that order. If the improve step is built too, `content` goes before it, because a problem in `improve` must not stop the articles |
+| 2 | The rule for "new" | Decided on 1 December 2026: a paper is due when the most recent parse run or the most recent OCR run finished its text, its meeting is at most 30 days ago, and it has no submission. The content step never goes back to the papers of an older run. The section gate holds only the sections of the most recent run that judged papers. An approval of a person stays, from any run. See sections 4.1, 4.2 and 10.3 |
 | 3 | The five tables, their columns and the three indexes | The owner decided on 1 December 2026: `temporary_section_submissions` with a text key of its own, `temporary_section_answers` that points at it, and the form of `temporary_section_gates`, with no table of reviews and the id of the issue in the row. The names of the four working tables start with `temporary_`. `articles` has no foreign key. No table points at a table of the pipeline. See sections 4.2, 5.8, 6.1 and 6.4. The other columns of `temporary_writer_processes` and `articles`, and the index `articles_status`, are as in section 6.1 |
 | 4 | The article files in R2, with `draft.md` kept beside `article.md` | Yes. The two files give the edit share and the examples |
-| 5 | The config variable for the markdown files | `content.sectionText`, with `passed` and `all`. `all` in production. No article from a row alone, in both cases. In the sandbox test, the first look stopped 3.1% of the sections, so `passed` saves little. The other choice is to take out the variable and the two first-look questions. Then the step always reads the files, and it has 12 questions |
-| 6 | A section that is too large for one Jev request | Decided on 1 December 2026: the step cuts a large section into parts, in its own way. The earlier steps do not change. See section 4.4 |
+| 5 | The config variable for the markdown files | `content.sectionText`, with `passed` and `all`. `all` in production. No article from a row alone, in both cases. In the sandbox test, the first look stopped 3.1% of the sections, so `passed` saves little. The other choice is to take out the variable and the two first-look questions. Then the content step always reads the files, and it has 12 questions |
+| 6 | A section that is too large for one Jev request | Decided on 1 December 2026: the content step cuts a large section into parts, in its own way. The earlier steps do not change. See section 4.4 |
 | 7 | Where the question texts and the house style live | In the config, as `content.questions` and `writer.style`, with a test that the two committed files hold the same texts. Other choices: one file for all environments, as the old `config/recipes.yaml` was, or rows in D1 with store tools, as the sources are |
 | 8 | The 14 questions, and the weights and the limits of the benchmark | As in sections 5.3 and 5.4, then set from the owner's reviews at the section gate. Section 5.6 names what the sandbox test says to look at first |
 | 9 | One article for each paper | Yes, with `content.mostArticlesForEachPaper` at 1. The writer gets one section and the other headings of the paper, and no text of another section. See section 7.1 |
@@ -4434,33 +4666,38 @@ decisions do not change. The 33 other decisions are open.
 | 15 | The values of the two gates: `person` as the default for both, 30 sections in a batch, 40 waiting stories, and the rule for each bypass | As in sections 10.2, 10.6 and 10.9 |
 | 16 | The label on each article, and an address for correction requests | A label on every article, in both modes of the article gate. One address on each article page |
 | 17 | A legal check before the first article is public: defamation, data protection, copyright and the EU AI Act | Ask a lawyer |
-| 18 | How often the content step runs alone | On its own schedule, set outside the code, so that an approval is live within about an hour in the working day. The webhook saves a decision at once, but only a run acts on it. A later choice is that the receiver starts the content job after a review. Then the receiver needs a key for the cloud project |
+| 18 | When the publish step runs | Decided on 2 December 2026: in the chain, each night, after the content step and the write step. It takes the articles that were approved the day before. The receiver does not start it. So an approved article is live after the chain of the next night |
 | 19 | A build of the site when there are new meetings and no new article | By hand, as today. It is not part of this design |
 | 20 | Setup that only the owner can do: the Jev key, the OpenAI API key, the Anthropic API key, the GitHub token, the secrets of the `site` repository, and the host account. In Linear: the team, the statuses, the labels, the application and the webhook. For the receiver: its repository, its deploy and its secret | The owner does each one when its step of section 19 needs it |
 | 21 | One name for the scan table and its folder | Decided on 1 December 2026: the folder is `scan_sections/`, the name of its table. No table gets a new name |
 | 22 | The stored section files under the old folder names | Decided on 1 December 2026: copy each file to its new key with a bucket tool, then delete the old files |
 | 23 | With the section gate in use, no limit stops a section. This covers the safety limits | Yes, as the owner said: percentages only while the gate is in use. The issue shows each warning, and the checks of the draft still run. The other choice is to keep the safety limits as a stop in both modes |
 | 24 | Where the receiver runs, and its name | A new app `gate`, a Cloudflare Worker with a binding to the `govbase` database and to the bucket. The other choices are a new address in the MCP server, or a service in the cloud project of the pipeline. See section 10.7 |
-| 25 | How the step signs in to Linear | An application with the name `Govbase`, with a client credentials token. Then Linear shows the application as the maker of each issue, and the receiver can tell a change of the step from a change of a person. The other choice is a personal API key of the owner, limited to the team of the gates |
-| 26 | The team, the statuses and the labels in Linear | One team, `Content` with the key `CON`. Four statuses: `Waiting`, `Approved`, `Rejected` and `Expired`. Three labels: `Section`, `Article` and `Sample`. See section 10.10 |
-| 27 | The plan of Linear, and when the step archives an issue | The Free plan for the first test, with the section gate and one process. The Basic plan when an A/B test brings the count of issues near 250. The step archives an issue 7 days after its last status |
-| 28 | A read of Linear in each run, which repairs a review that no webhook delivered | Yes. It is one request in a run. The other choice is the webhook alone: then a lost decision has no effect until a person sets the status again |
-| 29 | The form of a story in Linear | One issue for the story, and one sub-issue for each candidate. The description of a sub-issue is the article, so the text that a person approved is the text that is published. The other choice is one issue with every candidate in its description, and a label that names the choice. It needs fewer issues, but the step must cut the chosen text out of a description that a person changed |
+| 25 | How the steps sign in to Linear | An application with the name `Govbase`, with a client credentials token. Then Linear shows the application as the maker of each issue, and the receiver can tell a change of a step from a change of a person. The other choice is a personal API key of the owner, limited to the team of the gates |
+| 26 | The team, the statuses and the labels in Linear | One team, `Content` with the key `CON`. Four statuses: `Waiting`, `Approved`, `Rejected` and `Expired`. Two labels: `Section` and `Article`, which are only for the two lists in Linear. See section 10.10 |
+| 27 | The plan of Linear, and when the content step archives an issue | The Free plan for the first test, with the section gate and one process. The Basic plan when an A/B test brings the count of issues near 250. The content step archives an issue 7 days after its last status |
+| 28 | A read of Linear in each run of the chain, which repairs a review that no webhook delivered | Yes. It is one request in a run. The other choice is the webhook alone: then a lost decision has no effect until a person sets the status again |
+| 29 | The form of a story in Linear | One issue for the story, and one sub-issue for each candidate. The description of a sub-issue is the article, so the text that a person approved is the text that is published. The other choice is one issue with every candidate in its description, and a label that names the choice. It needs fewer issues, but the write step must cut the chosen text out of a description that a person changed |
 | 30 | What a person sees of the process of a candidate | Decided on 1 December 2026: each candidate shows the name of its process in its title, and the description of its process in its first comment |
-| 31 | The samples at the section gate | One place of each five goes to a section that the step did not pick by its news value. The other choice is no sample, and then the lower bands get no review |
+| 31 | The samples at the section gate | One place of each five goes to a section that the content step did not pick by its news value. Nothing marks a sample: the owner decided this on 2 December 2026. The other choice is no sample, and then the lower bands get no review |
 | 32 | How the approval rate is counted | Chosen candidates divided by decided candidates, as in section 9.8. A story that a person rejects as a whole counts as decided for each of its candidates. A candidate that failed or expired is not counted |
 | 33 | How many processes write at one time, and which processes the table of approval rates holds | Decided on 1 December 2026: two at most, as an A/B test. The table of approval rates holds every process, past and present, with its description |
 | 34 | The limit of 7 days for a story at the article gate, `content.articleGate.longestWaitInDays` | Not decided. The owner said that an approval of a person stays, whatever its run. The owner did not say if a story can wait with no end. This document keeps the limit until the owner decides. Without the limit, a story waits until a person decides, and the cap of 40 waiting stories stops the writer when the queue is full |
-| 35 | How to keep the answers of two sets of questions apart | Each row holds the instructions of its question, so a change of the instructions shows in the rows. For a change of the levels, the options or the model, the owner names the first run for the report to count from. The step logs the model and a hash of the question texts in each run. The other way: a changed question gets a new id |
-| 36 | How the step cuts a large section, and where the text of a part is kept | A part has at most 10,000 counted tokens. A cut is at the end of a paragraph. The step saves each part of a cut section as a file under `section_parts/`. The other choices: a cut by meaning, such as one part for each item of the minutes. Or no file, and a cut that the step works out again each time |
+| 35 | How to keep the answers of two sets of questions apart | Each row holds the instructions of its question, so a change of the instructions shows in the rows. For a change of the levels, the options or the model, the owner names the first run for the report to count from. The content step logs the model and a hash of the question texts in each run. The other way: a changed question gets a new id |
+| 36 | How the content step cuts a large section, and where the text of a part is kept | A part has at most 10,000 counted tokens. A cut is at the end of a paragraph. The content step saves each part of a cut section as a file under `section_parts/`. The other choices: a cut by meaning, such as one part for each item of the minutes. Or no file, and a cut that the content step works out again each time |
 | 37 | A part with many matters, such as the minutes of a whole meeting | Not decided. The design has no rule that picks one matter for the article. The choices: a new question for Jev, "is this part about one matter?", or a rule for the writer |
-| 38 | What the step deletes, and when | The step deletes the answer rows and the gate row of a submission `content.keepAnswersInDays` days after the run that judged it. The first value is 90. A lifecycle rule of R2 deletes the part files after the same count of days. The step keeps every submission, every row of `articles` and every article file. The other choices: a delete by hand with a store tool, or a delete of old submissions too. See section 6.4 |
-| 39 | The table that the site reads | Decided on 1 December 2026: the site reads `articles`, and no other table of the step. `articles` depends on no other table, so it has no foreign key. The four other tables are working tables. Their names start with `temporary_`, and a drop of them changes nothing on the site |
-| 40 | Which step makes the five tables | The content step, at the start of each run. The pipeline rule says that a list run makes every table, so its text gets an exception. The other choice is the list run. Then a dropped table is back only after the next list run, and the list store holds the tables of the content step |
+| 38 | What the content step deletes, and when | The content step deletes the answer rows and the gate row of a submission `content.keepAnswersInDays` days after the run that judged it. The first value is 90. A lifecycle rule of R2 deletes the part files after the same count of days. No step deletes a submission, every row of `articles` and every article file. The other choices: a delete by hand with a store tool, or a delete of old submissions too. See section 6.4 |
+| 39 | The table that the site reads | Decided on 1 December 2026: the site reads `articles`, and no other table of this design. `articles` depends on no other table, so it has no foreign key. The four other tables are working tables. Their names start with `temporary_`, and a drop of them changes nothing on the site |
+| 40 | Which step makes the five tables | Each of the three steps, at the start of a run, for the tables that are not there. The pipeline rule says that a list run makes every table, so its text gets an exception. The other choice is the list run. Then a dropped table is back only after the next list run, and the list store holds the tables of this design |
 | 41 | An approval with no change | Decided on 1 December 2026: a check compares the draft with the approved text in three parts, the slug, the header and the body. When all three are the same, the approval is refused. The receiver runs the check when the approval arrives. It sets the issue in Linear back to `Waiting`, and writes a comment with the reason. See section 10.5 |
-| 42 | Where the slug comes from | Decided on 1 December 2026: the step makes the slug of each candidate, checks if another article has it, and shows it in Linear. A person can change it or keep it. The step adds no number to a taken slug: an approval with a taken slug is refused, as in decision 41 |
-| 43 | A build that reads an approval before the code checks ran | Decided on 1 December 2026: the site reads only the approved rows that have a `publish_run_id`. The step saves that value in the publish part, after the code checks pass and GitHub accepts the start call. So no build publishes a text before its code checks. Until the step has checked a changed text of a published article, a build leaves that article out |
-| 44 | What the receiver checks, and what stays with the step | The receiver runs the edit check and the slug check. The code checks of section 9.4 stay in the step, so a fault there is found in the next run. The receiver signs in to Linear as the application `Govbase`, and reads `draft.md` from the bucket. When an approval did not reach the receiver, the step sets the issue back and asks the person to approve again. The other choice is that the receiver runs the code checks too. Then it needs the source, the house style and its own copy of that code |
+| 42 | Where the slug comes from | Decided on 1 December 2026: the write step makes the slug of each candidate, checks if another article has it, and shows it in Linear. A person can change it or keep it. The write step adds no number to a taken slug: an approval with a taken slug is refused, as in decision 41 |
+| 43 | A build that reads an approval before the code checks ran | Decided on 1 December 2026: the site reads only the approved rows that have a `publish_run_id`. A row is `approved` only after the code checks of the write step. The publish step saves `publish_run_id` when GitHub accepts the start call. So no build publishes a text before its code checks. Until the write step has checked a changed text of a published article, a build leaves that article out |
+| 44 | What the receiver checks, and what stays with the pipeline | The receiver runs the edit check and the slug check. The code checks of section 9.4 stay in the pipeline: the write step runs them, some minutes after the receiver starts it. The receiver signs in to Linear as the application `Govbase`, and reads `draft.md` from the bucket. When an approval did not reach the receiver, the write step of the next night sets the issue back and asks the person to approve again. The other choice is that the receiver runs the code checks too. Then it needs the source, the house style and its own copy of that code |
+| 45 | What starts the writer after an approval of a section | Decided on 2 December 2026: the receiver starts it, and it does not wait for a run of the chain. When the writer is done, the issue of the section moves to a new status on the board |
+| 46 | How the receiver starts the write step | A cloud job of its own for the write step. A service account for the receiver, with the role `roles/run.invoker` on that one job. The receiver signs in with the key of that account, and sends one start request. The other choice is that the receiver starts a GitHub workflow in `pipeline`, and the workflow starts the job. Then Cloudflare holds no key of the cloud project, and each start is slower by the start time of a runner. See section 10.10 |
+| 47 | Three steps in place of one | `content`, `write` and `publish`. The owner said on 2 December 2026 that build and publish can be a step of its own. The writer is a step of its own because the pipeline starts work by step name, and the receiver must start the writer alone. The other choice is that the writer stays in the content step, and the content step gets a second way to run that only writes |
+| 48 | The new statuses of a section on the board | `Written`, when the candidates are at the article gate. `Not written`, when no process gave a candidate. The names are a proposal. The store holds neither of them |
+| 49 | The status `checking` of a candidate | A person approved the candidate and the checks of the receiver passed, and the code checks did not run yet. The write step sets `approved` when the code checks pass. So the publish step, which is now its own step, takes only a text that passed every check. The other choice is no new status, and a column that holds the run of the code checks |
 
 ## 21. How the numbers were made
 
@@ -4580,6 +4817,19 @@ writer. Claude did not open them again:
 - <https://developers.openai.com/api/docs/guides/tools-skills>
 - <https://raw.githubusercontent.com/openai/openai-node/master/README.md>
 
+A research agent read these pages of Google and of Cloudflare for
+Claude on 2 December 2026, for the start of the write step by the
+receiver. Claude did not open them again:
+
+- <https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.jobs/run>
+- <https://docs.cloud.google.com/run/docs/execute/jobs>
+- <https://docs.cloud.google.com/run/docs/reference/iam/roles>
+- <https://docs.cloud.google.com/run/docs/securing/managing-access>
+- <https://developers.google.com/identity/protocols/oauth2/service-account>
+- <https://developers.cloudflare.com/workers/runtime-apis/context/>
+- <https://developers.cloudflare.com/workers/platform/limits/>
+- <https://developers.cloudflare.com/workers/runtime-apis/web-crypto/>
+
 Anthropic and Claude:
 
 - <https://platform.claude.com/docs/en/models/overview>
@@ -4600,8 +4850,10 @@ Anthropic and Claude:
 
 Research on AI writing:
 
-- Chakrabarty, Ginsburg and Dhillon, 2025: <https://arxiv.org/abs/2510.13939>
-- Chakrabarty and others, 2025, on edits: <https://arxiv.org/abs/2409.14509>
+- Chakrabarty, Ginsburg and Dhillon, 2025:
+  <https://arxiv.org/abs/2510.13939>
+- Chakrabarty and others, 2025, on edits:
+  <https://arxiv.org/abs/2409.14509>
 - Russell and others, 2025: <https://arxiv.org/abs/2501.15654>
 - Gao and others, 2024: <https://arxiv.org/abs/2404.15269>
 - Jemama and Kumar, 2025: <https://arxiv.org/abs/2509.24930>
@@ -4611,7 +4863,8 @@ Research on AI writing:
 - Kobak and others, 2025: <https://arxiv.org/abs/2406.07016>
 - Sun and others, 2025: <https://arxiv.org/abs/2502.12150>
 - Paech and others, 2025: <https://arxiv.org/abs/2510.15061>
-- The Pangram paper on humanizers, 2025: <https://arxiv.org/abs/2501.03437>
+- The Pangram paper on humanizers, 2025:
+  <https://arxiv.org/abs/2501.03437>
 - <https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing>
 - <https://github.com/blader/humanizer>
 - <https://dspy.ai/current/diving-deeper/choosing-an-optimizer/>
@@ -4734,19 +4987,24 @@ of section 19, before the gates are built:
 
 - The fields of the webhook message for an issue. The page says that
   the data has the form of the issue in the API. It prints an example
-  for a comment only. The receiver needs the kind of the status, the
-  names of the labels and the kind of the maker. For a candidate, it
-  also needs the description.
-- If a Worker can make its calls to Linear after it has answered a
-  message. Cloudflare's page was not read for this.
+  for a comment only. The receiver needs the kind of the status and
+  the kind of the maker. For a candidate, it also needs the
+  description.
+- If the request that starts a job of Cloud Run waits for the end of
+  the job. Google's page says that it gives back an operation, and no
+  more.
+- If the work of the receiver fits in the CPU time of the Free plan
+  of Cloudflare Workers, which is 10 ms for a request. Time that a
+  Worker waits for a reply does not count. The paid plan gives 30
+  seconds.
 - Which value the maker of a message has for a person, for an
   application and for an integration. The example shows `user`.
-- That Linear takes an id that the step made from a hash, and which
+- That Linear takes an id that a step made from a hash, and which
   error it gives for an id that is in use.
 - That a description comes back from Linear as the same markdown,
   when no person changed it.
 - That the API of Linear can list issues by the time of their last
-  change. The step needs this to archive old issues.
+  change. The content step needs this to archive old issues.
 - The largest size of a title, a description and a comment. A long
   section can be too large for one description.
 - If an archived issue counts for the limit of the Free plan. One
@@ -4760,7 +5018,7 @@ of section 19, before the gates are built:
   `comments:create`.
 - The times that a team can choose for Linear's own archive of closed
   issues, and the default.
-- Which message Linear sends when the step archives an issue.
+- Which message Linear sends when the content step archives an issue.
 - If Linear changes the status of a parent or of a sub-issue by
   itself, with the settings that a new team has.
 - How the owner learns that Linear switched a webhook off.
