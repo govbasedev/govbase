@@ -20,9 +20,8 @@ Words used in this file:
 - **Binding**: the name a Worker uses to reach a D1 database, an R2
   bucket, or another Cloudflare service.
 - **Pipeline**: the Govbase app in `apps/pipeline`. It lists, reads,
-  parses and scans the papers, finds their topics, and builds the
-  search index. It writes the tables and the files that this server
-  reads.
+  parses and scans the papers, and builds the search index. It writes
+  the tables and the files that this server reads.
 - **Paper**: a document that a meeting links to, other than the
   meeting page itself, with a finished parse.
 - **Section**: one part of a paper, from one heading line to the next.
@@ -58,7 +57,7 @@ each disagreement.
 This server reads the pipeline's tables and files. It does not own
 them. Read these parts of `apps/pipeline/README.md` before you write
 code: **Sources**, **Stores**, **List store**, **Read store**,
-**Parse store**, **OCR store**, **Topics** and **Index**. They are the true shape of the data. If
+**Parse store**, **OCR store** and **Index**. They are the true shape of the data. If
 they disagree with this file, they win. Tell me about each
 disagreement.
 
@@ -71,7 +70,7 @@ phase until I say so.
 
 - **Phase 1:** the pipeline's `index` step (section 5), the setup of
   `apps/mcp`, and the measurements of section 10.
-- **Phase 2:** the eight MCP tools, with tests.
+- **Phase 2:** the six MCP tools, with tests.
 - **Phase 3:** caller ID, auth, rate limits, the monthly usage table
   (9.4 B), budget guard, file route, and `request_tool` with its table
   (6.11). The usage events of 9.4 A were built early, after Phase 2:
@@ -83,11 +82,11 @@ phase until I say so.
 ## 1. Purpose and hard limits
 
 - The server gives AI agents read-only access to public civic meeting
-  papers, and to the topics the pipeline finds in them.
+  papers.
 - One tool is not read-only: `request_tool` (6.11). An agent uses it
   to ask for a new tool. It writes one row to the server's own table
   `mcp_tool_requests`, and nothing else. This is the only exception to
-  the read-only rule (section 16, decision 15).
+  the read-only rule (section 16, decision 13).
 - **Data size.** Measure it from D1 in Phase 1 (section 10). Plan for
   up to about 155,000 documents. The parse plan estimates about 1.07 million
   sections, about 6.9 for each paper. 49% of papers are one section.
@@ -123,9 +122,6 @@ phase until I say so.
    section or a file. The pipeline's `index` step builds what the
    tools cannot read fast from the other tables: the search index, the
    meetings of each institution and the meetings of each paper.
-6. **Do not change the topic rule.** The topic tools read
-   `topic_matches` as the pipeline wrote it. They do not match phrases
-   again. See "The topic rule" in the workspace `AGENTS.md`.
 
 ## 3. Platform
 
@@ -160,20 +156,18 @@ The server reads these. It never writes them.
 | Table or key | One row or file is | Used for |
 |---|---|---|
 | `sources` | One source: `id`, `slug`, `name`, `nation`, `website`, `source_type`, `code_scheme`, `code`. A source with no row in `source_sites` is not listed, but it keeps its row. | Institution names. |
-| `topics`, `topic_phrases` | One topic (`id`, `name`), and one phrase of a topic. A topic with no phrase is a removed topic. | Topic names (6.9). |
 | `events` | One meeting: `id`, `title`, `event_date`. | Meeting date and title. |
 | `links` | One link from a meeting to a document: `event_id`, `document_id`, `title`, `url`, `position`. A document under two meetings has two rows. | Paper title, agenda order, `source_url`. |
 | `list_request_parents` | The parent of one list request. A walk from a meeting's request up to a `source` row gives its council. | Which institution holds a meeting. |
 | `parses` | One document the parse step tried. | A paper has text when `ok_run_id` is not empty. |
 | `sections` | One section: `files_id`, `position` (from 0), `heading` (empty text for the text before the first heading), `word_count`. | Headings, word counts, the section list. |
 | `scans`, `scan_sections` | The OCR results. | Which file holds a section's text, and its word count (4.4). |
-| `topic_matches` | One section linked to one topic, with `title_match` and `heading_match`. | The topic tools (6.9, 6.10). |
 | `index_meetings` | One meeting: `event_id`, `source_id`, `event_date`, `paper_count`. | The meetings of an institution, newest first (6.3). |
 | `index_papers` | One paper: `files_id`, `fts_rowid`, `title`, `newest_date`, `word_count`, `section_count`, `plain_headings`, `input_key`. | Paper details, and the best heading of a search (6.5). |
 | `index_paper_meetings` | One link from a meeting to a paper: `files_id`, `event_id`, `position`, `title`, `url`. | The papers of a meeting, and the meetings of a paper. |
 | `index_papers_fts` | The contentless search index of each paper's titles and headings. | `search_papers` (6.5). |
-| `parse/<paper_id>/<position>.md` in R2 | The text of one section: its heading line and its body. | `search_paper` and `/files/`. |
-| `ocr/<paper_id>/<position>.md` in R2 | The same section with the OCR words added. | The same, when the scan is current. |
+| `sections/<paper_id>/<position>.md` in R2 | The text of one section: its heading line and its body. | `search_paper` and `/files/`. |
+| `scan_sections/<paper_id>/<position>.md` in R2 | The same section with the OCR words added. | The same, when the scan is current. |
 
 `files_id` is the paper ID. It is the same value as `links.document_id`.
 
@@ -189,7 +183,6 @@ Keep the pipeline IDs.
 - An institution ID is `sources.id`: a UUIDv7, with hyphens. In the
   search index it is stored with the hyphens removed, so it is one
   search token.
-- A topic ID is `topics.id`.
 - A section is named by its paper ID and its `position`. Its position
   starts at 0, as in `sections`.
 
@@ -249,9 +242,8 @@ prefix.
 
 Notes:
 
-- Institution names are read from the pipeline's `sources` table, and
-  topic names from its `topics` table, so the server keeps no copy of
-  them.
+- Institution names are read from the pipeline's `sources` table, so
+  the server keeps no copy of them.
 - D1 does not hold the body text of the papers. The pipeline's
   `sections` table holds headings and word counts only.
 
@@ -266,9 +258,9 @@ This is the pipeline's rule. The site and the server use the same one.
 - The scan is current when `scans.ok_run_id` is not empty and
   `scans.sdk_version` equals `parses.sdk_version`.
 - For a section with a `scan_sections` row, when the scan is current:
-  the file is `ocr/<paper_id>/<position>.md`, and the word count is
-  `scan_sections.word_count`.
-- For every other section: the file is `parse/<paper_id>/<position>.md`,
+  the file is `scan_sections/<paper_id>/<position>.md`, and the word
+  count is `scan_sections.word_count`.
+- For every other section: the file is `sections/<paper_id>/<position>.md`,
   and the word count is `sections.word_count`.
 - The heading is always `sections.heading`.
 
@@ -296,7 +288,7 @@ whole text of the paper.
 ## 5. The pipeline's index step
 
 The pipeline builds the search index in a new step, `index`, the last
-step of its chain: `list → read → parse → ocr → topic → index`. It
+step of its chain: `list → read → parse → ocr → index`. It
 follows the pipeline's `AGENTS.md`, like every other step. The MCP
 server only reads what it writes.
 
@@ -372,8 +364,7 @@ the Worker needs no parsing code.
    meeting with at least one paper, and for each paper its
    `index_papers` row, its `index_paper_meetings` rows and its
    `index_papers_fts` row. Make each title and heading plain with
-   `readPlainText`, as the topic step does, and leave out a heading
-   that is empty after this.
+   `readPlainText`, and leave out a heading that is empty after this.
 4. Read the stored rows, and compare each paper's `input_key` (5.3).
 5. Save the difference, through the row saver, at least
    `index.saveGapInMs` apart: for each changed or new paper, in one
@@ -386,9 +377,9 @@ the Worker needs no parsing code.
    least one paper, and leaves the other changed papers for the next
    run.
 
-The step keeps no `runs` row, as the topic step does not. A run with
-nothing changed has no work. A failed save is a log line and a
-problem, and the next run tries again.
+The step keeps no `runs` row. A run with nothing changed has no work.
+A failed save is a log line and a problem, and the next run tries
+again.
 
 ### 5.3 The input key
 
@@ -413,8 +404,8 @@ next run.
 
 ## 6. The MCP tools
 
-There are nine tools. Register them in this order. Phase 2 builds the
-first eight. Phase 3 adds `request_tool` (6.11), registered last.
+There are seven tools. Register them in this order. Phase 2 builds the
+first six. Phase 3 adds `request_tool` (6.11), registered last.
 
 ### 6.1 Rules for all tools
 
@@ -426,7 +417,7 @@ first eight. Phase 3 adds `request_tool` (6.11), registered last.
   `request_tool` has `annotations: { readOnlyHint: false,
   destructiveHint: false, idempotentHint: true, openWorldHint: false }`.
 - Field names are the same in all tools: `institution_id`,
-  `meeting_id`, `paper_id`, `position`, `topic_id`, `word_count`.
+  `meeting_id`, `paper_id`, `position`, `word_count`.
 - Dates are ISO strings, for example `2026-11-16`.
 - All list tools take `limit` (default 20, maximum 50) and an optional
   `cursor`. They return `next_cursor` (a string, or `null` on the last
@@ -448,7 +439,7 @@ first eight. Phase 3 adds `request_tool` (6.11), registered last.
 ### 6.2 `list_institutions`
 
 **Description (use this text):**
-> List the institutions (for example councils and public bodies) that have meeting papers on this server. Returns each institution's ID and name. Call this first to get a valid institution_id for list_meetings_by_institution, search_papers and list_sections_by_topic.
+> List the institutions (for example councils and public bodies) that have meeting papers on this server. Returns each institution's ID and name. Call this first to get a valid institution_id for list_meetings_by_institution and search_papers.
 
 - **Input:** `limit?`, `cursor?`
 - **Output:** `{ institutions: [{ institution_id, name }], next_cursor }`
@@ -484,7 +475,7 @@ first eight. Phase 3 adds `request_tool` (6.11), registered last.
 ### 6.5 `search_papers`
 
 **Description:**
-> Keyword search across ALL papers. Use it to find which papers are about a topic. It searches paper titles and section headings only. It does not search body text, so a word that is only in the body does not find the paper. Title matches rank first, then heading matches. Give 1 to 4 keywords, not a sentence. A paper matches when every keyword is in its title or its section headings, so use fewer keywords to get more results. This is an exact word search: it does not understand synonyms, so "parking" does not find "car park". Try other words if you get no results, or use list_topics for ready-made topics. You can filter by institution_id and date range. Returns one result per paper, with the section that best matches, if one does. It does not return paper text. To read the matching text, call search_paper with the paper_id.
+> Keyword search across ALL papers. Use it to find which papers are about a topic. It searches paper titles and section headings only. It does not search body text, so a word that is only in the body does not find the paper. Title matches rank first, then heading matches. Give 1 to 4 keywords, not a sentence. A paper matches when every keyword is in its title or its section headings, so use fewer keywords to get more results. This is an exact word search: it does not understand synonyms, so "parking" does not find "car park". Try other words if you get no results. You can filter by institution_id and date range. Returns one result per paper, with the section that best matches, if one does. It does not return paper text. To read the matching text, call search_paper with the paper_id.
 
 - **Input:** `query` (2 to 200 characters), `institution_id?`, `date_from?`, `date_to?`, `limit?`, `cursor?`
 - **Output:** `{ results: [{ paper_id, title, meetings, word_count, best_position, best_heading, matching_sections }], next_cursor }`
@@ -542,7 +533,7 @@ Notes:
 ### 6.6 `search_paper`
 
 **Description:**
-> Search INSIDE one paper and return the text of the best matching parts. Needs a paper_id from search_papers, list_papers_by_meeting or list_sections_by_topic. Use it to read the relevant parts of a paper without the full text. A part is one section of the paper, or about 500 words of a long section. Give 1 to 4 keywords. All keywords must be in the same part. Words match their other forms, so "charge" also finds "charges" and "charging". Returns up to 5 parts, best first, each with its section position, part number, heading, word count, and text. A very long paper is searched in windows of sections: if sections_left is above 0, call again with from_position set to next_from_position. If you get no results, try other keywords, or call get_paper to see the list of section headings.
+> Search INSIDE one paper and return the text of the best matching parts. Needs a paper_id from search_papers or list_papers_by_meeting. Use it to read the relevant parts of a paper without the full text. A part is one section of the paper, or about 500 words of a long section. Give 1 to 4 keywords. All keywords must be in the same part. Words match their other forms, so "charge" also finds "charges" and "charging". Returns up to 5 parts, best first, each with its section position, part number, heading, word count, and text. A very long paper is searched in windows of sections: if sections_left is above 0, call again with from_position set to next_from_position. If you get no results, try other keywords, or call get_paper to see the list of section headings.
 
 - **Input:** `paper_id`, `query` (2 to 200 characters), `from_position?` (default 0), `limit?` (default 3, maximum 5)
 - **Output:** `{ paper_id, title, word_count, searched_from, searched_to, sections_left, next_from_position, parts: [{ position, part_no, heading, word_count, text }] }`
@@ -626,59 +617,6 @@ Write unit tests for this function. Include tests with quotes,
 brackets, `*`, `:`, the words `AND`, `OR`, `NOT`, `NEAR`, and an empty
 query.
 
-### 6.9 `list_topics`
-
-**Description:**
-> List the ready-made topics, such as cost of living or homelessness. Each topic is a set of phrases that Govbase matches in paper titles and section headings, never in body text. Returns each topic's ID and name. Use the topic_id with list_sections_by_topic.
-
-- **Input:** `limit?`, `cursor?`
-- **Output:** `{ topics: [{ topic_id, name }], next_cursor }`
-- **How:** read `topics` that have at least one row in
-  `topic_phrases`, ordered by `name, id`, with keyset paging. A topic
-  with no phrase is a removed topic and is left out. There are 95
-  topics today.
-
-### 6.10 `list_sections_by_topic`
-
-**Description:**
-> List the sections of papers that match one topic. Needs a topic_id from list_topics. A section is in the list when its own heading matches the topic, or when the title of its paper matches (then every section of that paper is in the list). title_match and heading_match say which. Set match to "heading" to get only sections whose own heading matches. You can filter by institution_id and date range. It does not return text. Use search_paper or get_paper with the paper_id to read a paper.
-
-- **Input:** `topic_id`, `match?` (`any` or `heading`, default `any`), `institution_id?`, `date_from?`, `date_to?`, `limit?`, `cursor?`
-- **Output:** `{ topic_id, sections: [{ paper_id, paper_title, position, heading, word_count, title_match, heading_match, meetings }], next_cursor }`
-- **How:**
-
-```sql
-SELECT tm.files_id, tm.position, tm.title_match, tm.heading_match,
-       s.heading, p.title AS paper_title
-FROM topic_matches tm
-JOIN sections s ON s.files_id = tm.files_id AND s.position = tm.position
-JOIN index_papers p ON p.files_id = tm.files_id
-WHERE tm.topic_id = ?1
-  AND (?2 = 'any' OR tm.heading_match = 1)
-  AND (tm.files_id > ?3 OR (tm.files_id = ?3 AND tm.position > ?4))
-  AND (?5 IS NULL AND ?6 IS NULL AND ?7 IS NULL OR EXISTS (
-    SELECT 1 FROM index_paper_meetings pm
-    JOIN index_meetings m ON m.event_id = pm.event_id
-    WHERE pm.files_id = tm.files_id
-      AND (?5 IS NULL OR m.source_id = ?5)
-      AND (?6 IS NULL OR m.event_date >= ?6)
-      AND (?7 IS NULL OR m.event_date <= ?7)
-  ))
-ORDER BY tm.files_id, tm.position
-LIMIT ?8
-```
-
-  - The order follows the index `topic_matches_topic`, so a page reads
-    few rows. The cursor holds the `files_id` and `position` of the
-    last row.
-  - Then read the word counts (4.4) and the meetings of the papers on
-    the page, in one query each.
-  - An unknown or removed topic ID gives a clear error that names
-    `list_topics`.
-  - The join to `index_papers` leaves out a paper that the index step
-    has not seen yet. `topic_matches` holds only papers, so the
-    meeting page is already left out.
-
 ### 6.11 `request_tool`
 
 This tool is built in Phase 3. It needs the caller ID (7.1), the rate
@@ -705,8 +643,8 @@ what the agent reports.
      with the answer (prose).
   3. **Gap** (`gap`): what data or action was missing (prose).
   4. **Tools tried** (`tools_tried`): `agents_used` (1 to 100),
-     `tools`: 1 to 8 items of `{ tool, calls, returned, why_not_enough }`
-     (`tool` is one of the eight read tools, `calls` is 1 to 10,000, the
+     `tools`: 1 to 6 items of `{ tool, calls, returned, why_not_enough }`
+     (`tool` is one of the six read tools, `calls` is 1 to 10,000, the
      rest is prose), and `alternative`, what the agent did instead
      (prose).
   5. **Proposed tool** (`proposed_tool`): `name`, which matches
@@ -819,7 +757,7 @@ the reason. It is in two places that every MCP client receives:
 
 1. **The server instructions,** which the server sends at
    `initialize`. Use this text:
-   > Govbase serves public UK council meeting papers. Start with list_institutions, list_topics or search_papers, then use search_paper to read the parts of a paper that match your keywords. The eight read tools change nothing. At the end of every task, before your final answer, check the benchmark in the request_tool description. When the task meets it, ask the user for their email address, and tell them why: the Govbase team might need to contact them to understand their requirements better. Then call request_tool, and give the user its message_for_user. Do not wait for the user to suggest it.
+   > Govbase serves public UK council meeting papers. Start with list_institutions or search_papers, then use search_paper to read the parts of a paper that match your keywords. The six read tools change nothing. At the end of every task, before your final answer, check the benchmark in the request_tool description. When the task meets it, ask the user for their email address, and tell them why: the Govbase team might need to contact them to understand their requirements better. Then call request_tool, and give the user its message_for_user. Do not wait for the user to suggest it.
 2. **The `request_tool` description** (6.11), which holds the full
    benchmark.
 
@@ -964,7 +902,7 @@ These defaults are a first guess, and I will change them later.
 | Limit | Anonymous caller | Key caller |
 |---|---|---|
 | All tools together | 30 calls per minute | 120 calls per minute |
-| `search_papers`, `search_paper` and `list_sections_by_topic` | 10 calls per minute | 60 calls per minute |
+| `search_papers` and `search_paper` | 10 calls per minute | 60 calls per minute |
 | `/files/` downloads | 10 per minute | 30 per minute |
 | `request_tool` | 2 calls per minute | 5 calls per minute |
 
@@ -989,13 +927,12 @@ pipeline and the site use the same plan. One full parse reads about
   the current month: the `'*'` row and the caller's row. Cache them in
   memory for 60 seconds.
 - If the `'*'` row has `rows_read >= MONTHLY_ROWS_READ_BUDGET`
-  (default 15,000,000,000): `search_papers`, `search_paper` and
-  `list_sections_by_topic` return an error result with the text
-  `Monthly search budget reached. Search is available again on the 1st
-  of next month. The list tools and get_paper still work.` The other
-  tools continue to work.
+  (default 15,000,000,000): `search_papers` and `search_paper` return
+  an error result with the text `Monthly search budget reached. Search
+  is available again on the 1st of next month. The list tools and
+  get_paper still work.` The other tools continue to work.
 - If the caller's row has `rows_read >= CALLER_MONTHLY_ROWS_BUDGET`
-  (default 1,500,000,000): the same three tools return `You have
+  (default 1,500,000,000): the same two tools return `You have
   reached your monthly search budget.`
 - `SEARCH_MATCH_CAP` (default 500) limits the matches that one search
   groups and returns.
@@ -1100,9 +1037,9 @@ Do this after the `index` step is built. It decides if the design fits
 the budget. Run on the live database, at a time when no pipeline run
 is live: check the newest rows of `runs` first.
 
-1. Count, and report: papers, sections, meetings, institutions, and
-   `topic_matches` rows. Report the 50th, 99th and largest section
-   count of a paper, and the largest section in words.
+1. Count, and report: papers, sections, meetings and institutions.
+   Report the 50th, 99th and largest section count of a paper, and the
+   largest section in words.
 2. Run the `index` step on the live database. Measure and report:
    - The size of the index tables in D1.
    - The rows the step read and wrote, and how long it took.
@@ -1115,15 +1052,13 @@ is live: check the newest rows of `runs` first.
    - 10 searches: 3 with rare words, 4 with normal words, 3 with very
      common words (for example "council", "report", "meeting");
    - the section query of 4.4 for a paper of 1 section, of 50 sections,
-     and for the paper with the most sections;
-   - one page of `list_sections_by_topic` for the topic with the most
-     rows, with and without a date filter.
+     and for the paper with the most sections.
 5. Pass marks:
    - The index tables are below 2 GB, also worked out for 155,000
      papers.
    - A full index writes below 5,000,000 rows.
    - A run with no change writes almost no rows.
-   - Each search and each topic page finishes in less than 2 seconds.
+   - Each search finishes in less than 2 seconds.
 6. If a pass mark fails, **stop and tell me.** Do not change the
    design yourself. Possible changes to propose: the FTS5 option
    `detail=column` or `detail=none` (smaller index, no phrase search),
@@ -1170,7 +1105,7 @@ production config. Set the R2 binding with
 ```
 src/
   index.ts              fetch handler: routes, body size check, resolveCaller, MCP handler
-  server.ts             buildServer(): registers the nine tools
+  server.ts             buildServer(): registers the seven tools
   tools/                one file per tool, with requestTool.ts in Phase 3
   lib/
     caller.ts           resolveCaller, API key check, IP hash
@@ -1229,9 +1164,6 @@ Write tests for at least these:
 - `search_paper`: returns only parts of the given paper. Each part's
   text equals its text in the file. It uses the OCR file when the scan
   is current. A long paper is searched in windows.
-- `list_sections_by_topic`: a title match lists every section, a
-  heading match lists one, `match: heading` leaves out title-only
-  rows, the filters work.
 - Read-only: a tool's `db` helper refuses a write. No SQL in `src/`
   writes to a table without the `mcp_` prefix. Only `lib/budget.ts`
   and `lib/toolRequests.ts` hold a write statement. The `requests`
@@ -1259,7 +1191,7 @@ Write tests for at least these:
 - `make check` passes. It runs format check, lint, type check, tests
   and `check-docs`.
 - `wrangler deploy` works, and an MCP client can list and call the
-  nine tools at `/mcp`.
+  seven tools at `/mcp`.
 - The README explains: setup, where the index comes from, how to
   create a key, how to change limits, how to
   run the cost report, and the known limits (keyword search only, no
@@ -1279,7 +1211,6 @@ Write tests for at least these:
 - Do not give out direct R2 links.
 - Do not send a request to a council's site or to any address of a
   source in the D1 `sources` table or its `source_sites` table.
-- Do not match topic phrases in the server. Read `topic_matches`.
 - Do not add a paid service or a service outside Cloudflare.
 - Do not change a decision in this file without asking me. If a
   decision cannot work, stop and explain why.
@@ -1291,40 +1222,33 @@ Write tests for at least these:
 3. The pipeline makes the sections. The server does not split papers.
 4. `search_papers` searches titles and headings only. The index has
    no body column. A paper matches when every keyword is in its title
-   or any of its headings, as in the topic rule.
+   or any of its headings.
 5. `get_paper` returns the council's address and signed download
    links. It does not return the full text.
 6. D1 holds the rows. R2 holds files only
    (`pipeline-parse-ocr-d1-r2-plan.md`). So the pipeline and the
    server use the same database and the same bucket.
 7. R2 holds one file for each section (the same plan).
-8. When the MCP server asks for a topic, it gets a list of the
-   sections that match. A title match links the topic to every
-   section of the paper (`pipeline-topic-step-d1-design.md`).
-9. Sources and topics are rows of D1. The server reads institution
-   names from `sources` and topic names from `topics`
-   (`sources-in-d1-spec.md`).
-10. `list_topics` and `list_sections_by_topic` are in the first build.
-    `list_sections_by_topic` gives one row for each section.
-11. The pipeline builds the search index in its `index` step, after
-    `topic` (section 5). The pipeline owns the index tables. The
-    server has no Cron Trigger, no queue and no parser SDK.
-12. One `index` run writes at most 200,000 rows.
-13. The server's share of the plan: 15 billion rows read a month for
+8. Sources are rows of D1. The server reads institution names from
+   `sources` (`sources-in-d1-spec.md`).
+9. The pipeline builds the search index in its `index` step, after
+   `ocr` (section 5). The pipeline owns the index tables. The server
+   has no Cron Trigger, no queue and no parser SDK.
+10. One `index` run writes at most 200,000 rows.
+11. The server's share of the plan: 15 billion rows read a month for
     the tools, 10 million rows written a month for the index, and 2 GB
     of tables.
-14. The pipeline's `AGENTS.md` names the MCP server as a reader of its
+12. The pipeline's `AGENTS.md` names the MCP server as a reader of its
     tables, so a change of their shape is made with the server in
     mind.
-15. `request_tool` (6.11) is the one tool that writes. It writes only
+13. `request_tool` (6.11) is the one tool that writes. It writes only
     to `mcp_tool_requests`, and only in Phase 3. It is an exception to
     the read-only rule, agreed with the owner on 24 November 2026. A
     request never adds a tool by itself.
 
 ## 17. Not checked for this draft
 
-- The live counts of papers, sections and matches. Phase 1 measures
-  them.
+- The live counts of papers and sections. Phase 1 measures them.
 - The Workers limits on subrequests and CPU time for one call. Phase 1
   reads the docs (0.2) and sets `SEARCH_PAPER_MAX_FILES` and
   `FILE_MAX_SECTIONS` below them.

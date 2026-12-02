@@ -17,7 +17,7 @@ Words used in this section:
 
 - **Section**: one row of the `sections` table. It holds `files_id`,
   `position`, `heading` and `word_count`. Its text is the R2 file
-  `parse/<files_id>/<position>.md`.
+  `sections/<files_id>/<position>.md`.
 - **Benchmark**: a limit that a section must meet, such as "at most
   5,000 words".
 - **Coding agent**: an AI program that reads a code repository, runs
@@ -124,7 +124,7 @@ sequenceDiagram
     participant Gate as Measure script
     participant Owner as Owner
 
-    Chain->>Step: run after parse, ocr, topic and index
+    Chain->>Step: run after parse, ocr and index
     Step->>D1: read the sections of documents with a new parse or scan
     Step->>Step: apply the checks to heading and word_count
     Step->>R2: read the file of each failed section, save a copy in the bundle
@@ -156,8 +156,8 @@ Words used in this section:
 
 - **Due**: a document is due when the step must check it in this run.
 - **Paper**: a document that a meeting links to, other than the meeting
-  page itself, with a finished parse. The topic step, the index step
-  and the MCP server use the same meaning.
+  page itself, with a finished parse. The index step and the MCP
+  server use the same meaning.
 - **Check row**: the row that the step saves for each paper it
   checked, in the new table `paper_checks` of section 6.3.
 
@@ -455,12 +455,11 @@ Words used in this section:
 
 The step is the last step of the chain:
 
-`list → read → parse → ocr → topic → index → improve`
+`list → read → parse → ocr → index → improve`
 
 - It runs after parse and OCR, as the owner asked.
 - A step that is not ready stops the chain. As the last step, `improve`
-  never holds back the topic and index steps, which the site and the
-  MCP server need.
+  never holds back the index step, which the MCP server needs.
 - It has no rounds and no shares. In the cloud it is one task:
   `bun run cloud:step:improve`.
 - It has one kind of run: check the due papers, and start the agent
@@ -478,9 +477,9 @@ The step is the last step of the chain:
 5. It chooses the target documents and the control documents (section
    6.4).
 6. For each fault of a target document, it reads the section's file
-   from R2: `ocr/<files_id>/<position>.md` when the OCR rule says so,
-   else `parse/<files_id>/<position>.md`. It saves a copy in the
-   bundle.
+   from R2: `scan_sections/<files_id>/<position>.md` when the OCR rule
+   says so, else `sections/<files_id>/<position>.md`. It saves a copy
+   in the bundle.
 7. It saves `bundle.json`.
 8. It saves the rows. For each due paper, one call holds its check
    row, a delete of its old fault rows, and its new fault rows.
@@ -534,7 +533,7 @@ The step also owns new files in the R2 bucket:
 | `improve/<runId>/sections/<files_id>/<position>.md` | A copy of one failed section, as it was when the step checked it. |
 
 The copy is needed because a later parse writes over the files in
-`parse/`. The issue must show the text that the pipeline held when the
+`sections/`. The issue must show the text that the pipeline held when the
 fault was found.
 
 These files are a new kind for the pipeline: a set of files for each
@@ -671,7 +670,7 @@ Following the pipeline's `AGENTS.md`:
 | `src/infrastructure/createListStore/` | `saveRunStart` and `saveSchema` also make the two new tables. |
 | `src/infrastructure/createPipelineConfig/` | `improve` joins `RunStepSchema`. A new `improve` part, and `secrets.improve.startToken`. |
 | `src/infrastructure/createRunContext/` | A run id for `improve`. |
-| `src/infrastructure/createOcrStore/` | One new reader method that reads the text of an `ocr/` section file. `ParseStoreReader.readSectionText` reads a `parse/` file today. |
+| `src/infrastructure/createOcrStore/` | One new reader method that reads the text of a `scan_sections/` section file. `ParseStoreReader.readSectionText` reads a `sections/` file today. |
 | `index.ts` | `buildImproveStep` at the end of `allSteps`, and the two new layers. |
 | `package.json`, `tools/cloud/` | `dev:step:improve`, `cloud:step:improve`, and `improve` at the end of `runChain.sh`. |
 | `tools/stores/readRunReport.mjs` | The counts of the two tables and the newest improve run. |
@@ -712,8 +711,7 @@ improve:
   startRef: main
 ```
 
-`mostSavedRows` caps the rows of one run, as in the topic and index
-steps. The first run on a full database checks every paper, and D1
+`mostSavedRows` caps the rows of one run, as in the index step. The first run on a full database checks every paper, and D1
 counts each row written. The papers that a run does not save stay due.
 
 ## 7. Part C: the proposal
@@ -897,14 +895,12 @@ One proposal is one issue. Its parts are fixed:
    and after (`position`, `heading`, `word_count`).
 4. **The change.** The files, the new rule in one plain sentence, the
    tests and the corpus entries it adds, and the patch.
-5. **The topic rule.** A clear statement when the change alters which
-   lines count as headings, with what changes. See section 13.
-6. **For the owner to judge.** The lists of section 7.3: headings
+5. **For the owner to judge.** The lists of section 7.3: headings
    added, faults that moved, corpus entries that changed.
-7. **Release.** The release level that the SDK tool
+6. **Release.** The release level that the SDK tool
    `tools/release/readReleasePlan.mjs` gives, and the documents to
    parse again.
-8. **What to do.** "Add the label `implement` to start the code
+7. **What to do.** "Add the label `implement` to start the code
    change. Close the issue as not planned to decline it."
 
 A hidden data block at the end holds the run id, the base commit, the
@@ -1329,15 +1325,10 @@ What limits the cost:
 
 ## 13. The workspace rules that this design touches
 
-Words used in this section:
-
-- **Topic rule**: the rule in the workspace `AGENTS.md`. A meeting has
-  a topic when one of its papers has a hit in its link title or in a
-  heading line.
+Words used in this section: none.
 
 | Rule | Where it is | What this design does |
 | --- | --- | --- |
-| Ask the owner before a change to which lines count as headings. | Workspace `AGENTS.md`, the topic rule | Most proposals are such a change. The issue is the question: it says what changes and why. The label `implement` is the owner's yes. The owner also merges the PR. This design itself changes no heading rule. |
 | No parsing code in the pipeline. | Pipeline `AGENTS.md` | The checks are an SDK function. The step only calls it. |
 | The owner chooses every table and column. | Pipeline `AGENTS.md` | The two tables are a proposal. See decision 2. |
 | No step keeps a history in a bucket. | Pipeline `AGENTS.md` | The bundle files need the owner's yes. See decision 3. |
@@ -1435,7 +1426,7 @@ Words used in this section: none.
 | 2 | The two tables, `paper_checks` and `section_faults`, and their columns. | As in section 6.3. |
 | 3 | Bundle files under `improve/<runId>/` in R2, deleted after 30 days. This is a new kind of file for the pipeline. | Yes. The issue needs a stable copy of the stored text. |
 | 4 | The seven checks, their first benchmarks, and the first `startChecks` list. | As in sections 5.1 and 5.3, after the owner's sample. |
-| 5 | Check papers only, or meeting pages too. | Papers only, as the MCP server and the topic rule. |
+| 5 | Check papers only, or meeting pages too. | Papers only, as the MCP server. |
 | 6 | Papers with scanned pages. | Check and count them. Do not send them to the agent yet. A scanned page has no heading today, and that is its own piece of work. |
 | 7 | What a regression is. | The gate of section 7.3: no lost word and no lost good heading. A stricter rule, "a clean document does not change at all", blocks every wide fix for aim 2. |
 | 8 | Table bars in `word_count`. | Keep the count as it is for now. The `fetch` job marks a section that is more than half table lines, so the agent passes over it. Decide the word rule in its own change, because the MCP server and the index use the count. |
@@ -1662,12 +1653,6 @@ after.
 - `test/pdf/buildPdfBlocks.test.ts`: four new tests.
 - `corpus/`: two new entries.
 - `README.md`: one new sentence in the heading rules.
-
-### The topic rule
-
-This change alters which lines count as headings. On a plan page of
-any length, a label is body text. No real heading of the control set
-or the corpus changes.
 
 ### For the owner to judge
 

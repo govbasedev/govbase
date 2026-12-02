@@ -13,6 +13,7 @@ documents.
 | `apps/relay`           | relay             | nginx config, bash |
 | `apps/site`            | site              | TypeScript, on Bun, with Astro |
 | `apps/mcp`             | mcp               | TypeScript, on Cloudflare Workers |
+| `apps/content-workers` | content-workers   | TypeScript, on Cloudflare Workers |
 
 Each app folder is its own git repository. The workspace repository
 ignores them. The workspace tracks this file, `README.md`, `Makefile`,
@@ -102,41 +103,6 @@ or a file path. Never write `GovBase` or any other spelling.
 - One `README.md` at the app root is the only documentation. The
   `check` target depends on `check-docs`, which fails if any other
   documentation file exists.
-
-## The topic rule
-
-A meeting has a topic when one of its papers has a hit for one of the
-topic's phrases in the paper's link title or in one of its heading
-lines. A hit in the body does not count. The meeting page itself is not
-a paper.
-
-- `hasTitleOrHeadingHit` in `apps/site/src/lib/buildNationalData.ts`
-  is the source of truth for this rule. Every chart and page of the
-  site uses it.
-- The pipeline's topic step is built around it. It matches phrases in
-  two places only: the link title of each paper in the `links` table,
-  and the heading of each section in the `sections` table. It saves a
-  row of `topic_matches` for each section and topic with a match,
-  with `title_match` and `heading_match` flags. The site reads
-  `MAX(title_match)` and `MAX(heading_match)` for each paper as the
-  `title` and `headings` of its mentions.
-- Which lines are headings is decided in these places. The parser SDK
-  marks them when it reads a document: `src/pdf/buildPdfBlocks.ts`,
-  `src/pdf/readHeadingLevels.ts` and `src/pdf/readRunningLines.ts`,
-  with the pipeline config value `textReading.headingLeastSizeShare`,
-  `src/word/readWordTree.ts`, `src/html/readHtmlTree.ts` and
-  `src/markdown/buildMarkdown.ts`. `src/markdown/readMarkdownSections.ts`
-  then cuts the markdown into the sections whose headings the parse
-  step saves. The topic step turns each title and heading into plain
-  words with the SDK's `src/markdown/readPlainText.ts`, and matches
-  the phrases in
-  `apps/pipeline/src/domain/buildTopicStep/buildTopicStep.ts`. A
-  change to any of these changes what the rule finds.
-- Ask the owner before you change this rule in any app. This covers a
-  change to `hasTitleOrHeadingHit`, to the zones the topic step counts,
-  to which lines count as headings, and to the meeting page exclusion.
-  Say what would change and why, and wait for a yes. Do this even when
-  the task seems to need the change.
 
 ## Adding an app
 
