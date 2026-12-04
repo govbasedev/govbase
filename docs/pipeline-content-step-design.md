@@ -4047,6 +4047,10 @@ each limit stopped.
 
 Metrics, each with the labels named:
 
+- `govbase_pipeline_step_work_left`, a gauge, with `step` `content`
+  and `unit` `{document}`. It is the count of due papers when the run
+  starts, falls by one as each paper ends, and is zero when the papers
+  end. It is the first panel of the board.
 - `govbase_pipeline_judged_sections`, by `result`: `answered`,
   `screened` or `refused`. It counts parts. A `screened` part is one
   that the first look stopped. A `refused` part is one that Jev

@@ -4,6 +4,64 @@ Status on 2 December 2026, 10:30 UTC. This file says where the build
 of steps 1 to 4 of `docs/pipeline-content-step-design.md` stands, what
 the owner must do next, and what Claude does after that.
 
+## Update: 4 December 2026, about 01:30 CET
+
+This part is newer than the rest of the file. Where they differ, this
+part is correct.
+
+### Done
+
+- **B, step 4.** The Jev key, the Linear client id and the Linear
+  client secret are in the cloud secret `govbase-pipeline-dev-config`.
+  The key names were checked, not the values.
+- **C, steps 5 to 12.** The GitHub workflow deployed the Worker
+  `govbase-content-workers`. It answers at
+  `https://govbase-content-workers.govbase.workers.dev/linear`. The
+  Linear webhook for the team `Content` and the secret
+  `LINEAR_WEBHOOK_SECRET` are set. A test issue gave
+  `Table not there`, so the signature, time and maker checks pass.
+- **What Claude does next, part 1, in part.** The `list` run
+  `govbase-pipeline-dev-6vl67` listed 343 meetings and saved 3,744 new
+  documents, with no relay 401. The `content` run
+  `govbase-pipeline-dev-mzqgw` ran alone, on the parse runs of 23 and
+  24 November.
+- **What Claude does next, part 2.** The content run made the tables.
+  It judged 1,971 papers: 4,430 sections, 4,995 parts, all answered.
+  It used 25,163,378 input tokens and about 4,995 of the 5,000
+  requests of the cap. It sent 30 issues to Linear: `CON-11` to
+  `CON-40`, all `Waiting`. No issue scores above 19% on
+  `alleges_wrongdoing`.
+- **The content board.** On the pipeline branch `content/work-left`,
+  the content step sends `govbase_pipeline_step_work_left`, and the
+  board has "Documents left" as its first panel. "Jev requests" and
+  "Linear requests" are now one panel, "Requests". Checks pass and the
+  review is done. It is not committed.
+- **Jev cost.** The content run cost about 1 euro in TypeSafe, for
+  25.2 million input tokens and 1,971 papers.
+- **Cloudflare.** Workers Builds is disconnected, and the Worker
+  `content-workers` that it made is deleted. Only
+  `govbase-content-workers` is left.
+
+### What the owner does next
+
+1. **A, step 2.** Add the `jev` and `linear` keys to your local config.
+2. **A, step 3.** Add the R2 lifecycle rule for `section_parts/`.
+3. **D, step 13.** Decide on the old production job
+   `govwatch-pipeline`.
+4. Commit, push and merge the pipeline branch `content/work-left`.
+   Then import `grafana/dashboards/pipeline-content.json` again in
+   Grafana, with Overwrite on.
+5. Commit and push the workspace repository.
+
+### Open, for the owner and Claude
+
+- `read`, `parse`, `ocr` and `index` have not run on the new
+  documents. Claude starts a cloud run only when the owner says yes.
+- Test the gate on a real issue: set a status on one of `CON-11` to
+  `CON-40`. The row in D1 must change some seconds later.
+- Step 4, calibrate: review the sections in Linear, then run
+  `bun run store:read-content-report`.
+
 ## Where the build stands
 
 | Step of section 19 | State |
