@@ -11,6 +11,10 @@ agent suggests a change to the parser SDK in a GitHub issue, with
 measured results. The owner starts the code change with one label on
 the issue.
 
+The step also sends a random sample of the failed sections to a person,
+as issues in Linear. The person says if each fault is real. The person
+can escalate a fault with a comment, and a GitHub issue is then made.
+
 ## 1. The request
 
 Words used in this section:
@@ -29,8 +33,17 @@ Words used in this section:
   work after it.
 - **MCP server**: the Govbase server that lets an AI agent search and
   read the papers, `apps/mcp`.
+- **Dubious section**: a section that does not meet the benchmarks. It
+  can still be correct, because a benchmark is a rule and not the
+  truth.
+- **Linear**: a tool for tracking work. The content step uses it for
+  its section gate. A ticket in Linear is also named an issue.
+- **Team**: a group in Linear with its own issues, its own statuses and
+  its own board.
+- **Escalate**: to hand a matter on to the people who can act on it.
 
-The owner asked for this on 25 November 2026:
+The owner asked for points 1 to 10 on 25 November 2026, and for points
+11 to 13 on 11 December 2026:
 
 1. A new step in the pipeline. It runs after the parse and OCR steps.
 2. The step queries the `sections` table. It takes every column of the
@@ -56,6 +69,12 @@ The owner asked for this on 25 November 2026:
 10. A ranking of five coding agents that can do this work. The
     repository is on GitHub today. The owner can give an agent on
     another platform access to it.
+11. A person in the loop. The step picks dubious sections at random,
+    and a person verifies them.
+12. Each section to verify is an issue in Linear, in a new team. That
+    team is not the team `Content`.
+13. The person can escalate a section, with a comment. An issue in
+    GitHub is then made.
 
 ## 2. Summary of the design
 
@@ -72,9 +91,13 @@ Words used in this section:
   issue.
 - **Harness**: the fixed workflows and scripts that run around the
   agent. The agent can be replaced. The harness stays.
+- **Review**: one fault that the step sent to a person, as one issue
+  in Linear.
+- **Receiver**: the app `content-workers`. Linear tells it when a
+  person changes an issue.
 
-The loop has five parts. Each part can be built and turned on alone,
-in this order:
+The loop has six parts. Each part can be built and turned on alone.
+Parts A to E are built in this order. Part F needs part A only:
 
 | Part | What it does | Runs in | Needs the owner |
 | --- | --- | --- | --- |
@@ -83,8 +106,9 @@ in this order:
 | C. Propose | The agent writes a change. A script measures it. An issue is made | GitHub Actions in `parser-sdk` | To read the issue |
 | D. Implement | On the label `implement`: measure again, then open a PR | GitHub Actions in `parser-sdk` | To add the label, then to review and merge the PR |
 | E. Close the loop | Release, parse again, check again. The numbers show the gain | The steps and tools of today | To release, as today |
+| F. Review | Sends a random sample of the faults to a person in Linear. Saves what the person decides. Makes a GitHub issue when the person escalates | The `improve` step and the receiver | To make the team in Linear, then to review |
 
-Three choices shape the design:
+Four choices shape the design:
 
 1. **The checks are one function in the parser SDK.** The step calls
    it on the D1 rows. The measure script calls it on the results of a
@@ -94,9 +118,13 @@ Three choices shape the design:
    comes from a script that the agent cannot change. So an agent cannot
    report a gain that is not real.
 3. **The agent is a part that can be replaced.** The agent gets a
-   folder of files and gives back a patch file. Section 10 ranks five
+   folder of files and gives back a patch file. Section 11 ranks five
    agents for that job. Claude Code is first and Codex is second. A
-   change of agent does not change parts A, B, D or E.
+   change of agent does not change parts A, B, D, E or F.
+4. **A person checks the checks.** A check is a rule, and a rule can be
+   wrong. A random sample of the faults goes to a person. So the owner
+   knows from real documents how often each check is right. Section 10
+   has this part.
 
 This document replaces parts A and B of
 `docs/heading-check-loop-design.md` (draft of 23 November 2026):
@@ -149,6 +177,9 @@ sequenceDiagram
         Step-->>Chain: report only
     end
 ```
+
+Part F, the review by a person, runs beside this loop. It does not hold
+back the agent. Section 10.1 has its diagram.
 
 ## 4. Which sections are new
 
@@ -299,7 +330,7 @@ Why these first values:
 The checks were run on 221 documents on 25 November 2026. The raw files
 are in `apps/pipeline/data/r2-sample/files/`. Two replay results of the
 same documents were compared: `v3base`, from before the hand rounds of
-23 November, and `v6`, from 24 November. Section 17 gives the method.
+23 November, and `v6`, from 24 November. Section 18 gives the method.
 
 | | Before the hand rounds (`v3base`) | After (`v6`) |
 | --- | --- | --- |
@@ -357,7 +388,7 @@ Limits of these numbers:
 - 37 of the 79 `oversize` sections are more than half table lines. The
   word count splits text at spaces, so it counts each table bar (`|`)
   as a word. A long table under one heading is split correctly, and
-  the check still fails it. See decision 8 in section 16.
+  the check still fails it. See decision 8 in section 17.
 - 35 of the 79 `oversize` sections hold 3 or more short lines in bold,
   or 5 or more short numbered lines. These look like headings that the
   SDK missed.
@@ -374,14 +405,15 @@ scorecard.
   run it.
 - The proposal for the first real list is `stack`, `shred`, `oversize`
   and `unsplit`.
-- `repeat`, `long` and `thin` join the list after the owner labels a
-  sample of their faults. About 30 faults for each check is enough to
-  see if a check is right most of the time.
+- `repeat`, `long` and `thin` join the list after a person reviewed a
+  sample of their faults in Linear, see section 10. About 30 reviews
+  for each check are enough to see if a check is right most of the
+  time.
 
 A false alarm of a check does not cause a wrong code change. It costs
 agent time, because the gate tests each change. But it makes the
-scorecard look worse than the truth, so the benchmarks need the owner's
-sample.
+scorecard look worse than the truth, so the benchmarks need the review
+of section 10.
 
 ### 5.4 The scorecard
 
@@ -393,6 +425,9 @@ Each run logs a scorecard for the papers it checked:
   for each 1,000 headed sections.
 - **For aim 2:** the share of all words that are in sections of more
   than 800 words, and the share of papers with no heading.
+- **From the review:** for each check, the reviews that a person
+  decided, and the share of them where the fault is real. Section 10.7
+  has these numbers.
 
 The same numbers go to Grafana as metrics, with the SDK version as a
 label. So one chart shows the fault rate of each SDK version over time.
@@ -455,11 +490,12 @@ Words used in this section:
 
 The step is the last step of the chain:
 
-`list → read → parse → ocr → index → improve`
+`list → read → parse → ocr → index → content → improve`
 
 - It runs after parse and OCR, as the owner asked.
 - A step that is not ready stops the chain. As the last step, `improve`
-  never holds back the index step, which the MCP server needs.
+  never holds back the index step, which the MCP server needs, or the
+  content step.
 - It has no rounds and no shares. In the cloud it is one task:
   `bun run cloud:step:improve`.
 - It has one kind of run: check the due papers, and start the agent
@@ -484,12 +520,15 @@ The step is the last step of the chain:
 8. It saves the rows. For each due paper, one call holds its check
    row, a delete of its old fault rows, and its new fault rows.
 9. When the start rule is met, it sends the start call (section 6.5).
-10. It logs the scorecard, sends the metrics, and saves the end of the
+10. When `improve.review.mode` is `person`, it does the review work of
+    section 10.3.
+11. It logs the scorecard, sends the metrics, and saves the end of the
     run.
 
-The files are saved before the rows, and the start call is last. So a
-row never names a file that is not there, and the agent never starts
-for a run whose rows are not saved.
+The files are saved before the rows, and the start call comes after
+both. So a row never names a file that is not there, and the agent
+never starts for a run whose rows are not saved. The review work comes
+after the start call. So a failure in Linear holds back nothing.
 
 ### 6.3 The store
 
@@ -524,6 +563,8 @@ CREATE TABLE IF NOT EXISTS section_faults (
 - The list run makes the two tables with the others, as it does for
   every table.
 - The MCP server and the site do not read these tables.
+- The review adds a third table, `section_reviews`. Section 10.5 has
+  it.
 
 The step also owns new files in the R2 bucket:
 
@@ -678,6 +719,8 @@ Following the pipeline's `AGENTS.md`:
 | `test/` | A test for each new maker at the mirrored path, with coverage of 100%. |
 | `README.md`, `AGENTS.md` | Seven steps. The new store. `createImproveStore` joins the makers that may yield `FileBucket`. |
 
+Section 10.10 lists the code of the review.
+
 Metrics, each with the labels named:
 
 - `govbase_pipeline_checked_sections`, by `sdk_version`.
@@ -713,6 +756,8 @@ improve:
 
 `mostSavedRows` caps the rows of one run, as in the index step. The first run on a full database checks every paper, and D1
 counts each row written. The papers that a run does not save stay due.
+
+The review adds the part `improve.review`. Section 10.11 has it.
 
 ## 7. Part C: the proposal
 
@@ -907,7 +952,7 @@ A hidden data block at the end holds the run id, the base commit, the
 proposal's check and the hash of the patch. The implement workflow
 reads it.
 
-Section 19 has an example issue.
+Section 20 has an example issue.
 
 ### 7.5 Caps and repeats
 
@@ -977,6 +1022,9 @@ sequenceDiagram
 - **Who may start it.** GitHub lets only a person with the triage role
   or higher add a label. The workflow also checks that the person has
   write access.
+- **Only a proposal.** The workflow stops for an issue that has no
+  label `sdk-improvement`. An escalated issue of section 10 has no
+  patch, so the label `implement` does nothing on it.
 - **The checks run on the PR.** A PR that a workflow opens with the
   workflow's own token does not start other workflows. So the `open-pr`
   job uses the token of a GitHub App, and `check.yml` runs on the PR.
@@ -1028,7 +1076,506 @@ one:
 The loop stops when the owner sets `improve.startChecks` to an empty
 list. The step then only reports.
 
-## 10. The coding agent: a ranking of five
+## 10. Part F: the review by a person
+
+Words used in this section:
+
+- **Verdict**: what the person decides about a review: the fault is
+  real, or it is a false alarm.
+- **False alarm**: a fault of a section that is correct. The check was
+  wrong, not the section.
+- **Confirmed share**: of the reviews of one check that have a verdict,
+  the share where the fault is real.
+- **Board**: the view in Linear that shows the issues of a team, with
+  one column for each status.
+- **Webhook message**: a request that Linear sends to our address when
+  an issue changes.
+- **Signing secret**: a secret that Linear makes for one webhook. It
+  proves that a message is from Linear.
+- **Hash**: a short code that is worked out from a text. The same text
+  always gives the same code.
+
+A check is a rule. It can fail a section that is correct. Section 5.2
+shows this for `repeat`. So a person verifies a random sample of the
+dubious sections. The person works in Linear, in a new team that holds
+only these reviews.
+
+The review gives three things:
+
+- The owner knows how often each check is right. That is the confirmed
+  share of section 10.7.
+- The owner sets the benchmarks and the `startChecks` list from real
+  verdicts.
+- A real fault that needs action becomes a GitHub issue in
+  `parser-sdk`, with the words of the person.
+
+The review does not hold back the agent. Parts B to E work the same
+with the review on or off.
+
+### 10.1 The flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Step as improve step
+    participant D1 as D1 database
+    participant Linear as Linear
+    participant Person as Person
+    participant Receiver as Receiver
+    participant Gh as parser-sdk on GitHub
+
+    Step->>Linear: read the issues of the reviews that wait
+    Step->>D1: save each verdict that the receiver did not get
+    Step->>Step: pick new faults at random, for the free places
+    Step->>D1: save one row for each pick, with the status waiting
+    Step->>Linear: make one issue for each pick, in the team Improve
+    Person->>Linear: read the issue and set a status
+    Linear->>Receiver: webhook message
+    Receiver->>D1: save the status on the row
+    opt the status is Escalated
+        Receiver->>Linear: read the issue and its comments
+        alt a person wrote a comment
+            Receiver->>Gh: make an issue with the comment and the fault
+            Receiver->>D1: save the number of the GitHub issue
+            Receiver->>Linear: comment with the address of the GitHub issue
+        else no comment
+            Receiver->>Linear: set the issue back to Waiting, and say why
+            Receiver->>D1: set the row back to waiting
+        end
+    end
+```
+
+### 10.2 Which sections go to a person
+
+A dubious section is a section with one fault or more. The step picks
+from the faults of the papers whose rows this run saved, as it does for
+the bundle.
+
+One pick is one fault: one check of one section. So each verdict is
+about one check, and the numbers of two checks do not mix.
+
+The rules of the pick:
+
+- **Free places.** At most `improve.review.mostWaitingReviews` reviews
+  wait at one time, 20 to start. A run fills only the free places. So
+  the person sets the speed. When nobody reviews, the step makes no new
+  issue.
+- **Each check in turn.** The step takes one fault for each check in
+  `improve.review.checks`, then a second fault for each check, and so
+  on. So each check gets the same number of reviews. A pick over all
+  faults at once would be mostly `repeat`, because `repeat` has the
+  most faults.
+- **Random inside a check.** The step puts the faults of a check in the
+  order of their review id. That id is a hash of the document id, the
+  position, the check and the run. So the order has nothing to do with
+  the council, the document or the place in the document. The order is
+  fixed for a run, so a test can check the pick.
+- **One fault for each document.** A run picks at most one fault of one
+  document. So one paper with hundreds of map labels cannot fill the
+  places.
+- **Scanned documents too.** A paper with scanned pages can be picked.
+  A person can judge it. Only the replay cannot (section 6.4).
+
+### 10.3 What the step does
+
+With `improve.review.mode: person`, a run does this work after its
+start call. It is step 10 of section 6.2.
+
+1. **Sign in.** The step signs in to Linear as the application
+   `Govbase`, with the sign-in values that the content step uses. When
+   the sign-in fails, or the team or a status is not in Linear, the
+   step logs why and does no review work in that run.
+2. **Repair.** It reads from Linear the issue of each row that waits.
+   A row whose issue has the status `Confirmed` or `False alarm` gets
+   that status. That is a verdict that the receiver did not get. A row
+   whose issue has the status `Escalated` is a lost escalation, see
+   section 10.9.
+3. **Expire.** A row that waits expires when its paper was checked
+   again: its `run_id` is no longer the `run_id` of the paper's check
+   row. The row gets the status `expired`, and its issue `Expired`. The
+   issue shows a text that the store no longer holds.
+4. **Send.** First, a row that still waits and has no issue in Linear
+   gets its issue. That is a run that died between the row and the
+   issue. Then, for each free place, the step saves the row of a new
+   pick with the status `waiting`, and makes its issue. The row comes
+   first, as in the content step. Linear refuses a second issue with
+   the same id, so no fault gets two issues.
+5. **Archive.** It archives each issue of the team that has the status
+   `Confirmed`, `False alarm`, `Escalated` or `Expired`, when its last
+   change is more than `linear.archiveAfterInDays` days old.
+
+When Linear cannot be read, the step expires nothing and sends
+nothing. So it never expires a row that a person decided.
+
+A run with no due paper ends before this work, as section 6.2 says.
+The repair then waits for the next run that has a due paper.
+
+With `improve.review.mode: none`, the step does none of this work and
+makes no issue.
+
+### 10.4 The issue in Linear
+
+One review is one issue in the team `Improve`. The step gives it the
+status `Waiting`.
+
+The title is `<check> · <council> · <heading or paper title>`, such as
+`stack · Example Council · Legend`.
+
+The description has these parts, in this order:
+
+1. **The question.** "Is this fault real?", with the row of its check
+   from the table below.
+2. **Why the check failed.** The count and the benchmark, such as "4
+   headings in a row with 0 words under each. The benchmark is 3."
+3. **The facts.** The council, the meeting and its date, the paper as a
+   link with its title, the document id, the position, the heading,
+   the word count and the SDK version.
+4. **The headings around it.** A list of sections, each with
+   `position`, `heading` and `word_count`. It holds at most
+   `improve.review.mostListedHeadings` lines, 40 to start, with the
+   section in the middle. For `unsplit` and `shred` it starts at the
+   first section of the document.
+5. **The text.** The text of the section, read as in step 6 of section
+   6.2: from `scan_sections/` when the OCR rule says so, else from
+   `sections/`. Every image is taken out, as in the issues of the
+   content step. The text is cut at
+   `improve.review.mostTextCharacters` characters, 20,000 to start, and
+   a line says how much is left out.
+6. **What to do.** The statuses of the second table below.
+
+The question has a fixed answer rule for each check:
+
+| Check | The fault is real when | It is a false alarm when |
+| --- | --- | --- |
+| `stack` | The lines are not headings: the labels of a map, a title cut into lines, menu links, the lines of a contents list. | The document has these headings one after the other, such as a heading and the heading of its first part. |
+| `repeat` | The line is a page header, a page footer or a label that comes back. | The document uses the same heading for several real parts, such as `Main Variances`. |
+| `long` | The line is a sentence or a paragraph of the body text. | The line is a real heading, and it is long. |
+| `thin` | The line is a label, a caption or one half of a heading. | The line is a real heading with a short text under it. |
+| `oversize` | The text holds headings that the SDK missed. | The text is one part with no heading inside it, or it is one long table. |
+| `unsplit` | The document has headings that the SDK missed. | The document has no headings. |
+| `shred` | Most of the headings are not real: labels, table cells, the lines of a contents list. | The document has this many real headings. |
+
+The person gives the verdict with a status. Each one is one move of the
+issue on the board:
+
+| Status in Linear | Who sets it | It means | Status of the row |
+| --- | --- | --- | --- |
+| `Waiting` | The step | No verdict yet. | `waiting` |
+| `Confirmed` | A person | The fault is real. | `confirmed` |
+| `False alarm` | A person | The section is correct. The check was wrong. | `false_alarm` |
+| `Escalated` | A person | The fault is real, and it goes to GitHub. The person writes a comment first. | `escalated` |
+| `Expired` | The step | The paper was checked again before a verdict. | `expired` |
+
+- The newest status wins. A person can change a verdict, and can set
+  an issue back to `Waiting`.
+- An escalation counts as a real fault in the numbers.
+- The team needs no label. The row of an issue says what it is.
+- The store does not hold who gave a verdict.
+
+### 10.5 The store
+
+The review adds one table. This is a proposal:
+
+```sql
+CREATE TABLE IF NOT EXISTS section_reviews (
+  issue_id TEXT PRIMARY KEY,
+  files_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  check_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  github_issue_number INTEGER NOT NULL
+);
+```
+
+| Table | One row is | Columns |
+| --- | --- | --- |
+| `section_reviews` | One fault that the step sent to a person. | `issue_id`, the id of its issue in Linear. It is the review id of section 10.2, in UUID form. `files_id`, `position` and `check_id`, the fault as in `section_faults`. `run_id`, the improve run that picked it. `status`: `waiting`, `confirmed`, `false_alarm`, `escalated` or `expired`. `github_issue_number`, the number of the GitHub issue of an escalation, or 0. |
+
+- **The row stays when the fault row goes.** A new parse replaces the
+  fault rows of a paper (section 6.3). A verdict is about the check,
+  so it keeps its value.
+- **No column points at another table**, as in the content store.
+  `files_id` and `run_id` are plain values. So the owner can drop the
+  table at any time. A drop loses the verdicts and nothing else.
+- **Two programs write the table.** The step saves each row, and sets
+  `expired`. The receiver sets the other statuses and the GitHub issue
+  number. The pipeline rule gives each table one writer, so this needs
+  the owner's yes, as `temporary_section_gates` did. See decision 18.
+- The list run makes the table with the others.
+- The MCP server and the site do not read it.
+
+### 10.6 The receiver and the escalation
+
+The receiver is the app `content-workers`. Today it has one address,
+`POST /linear`, for the webhook of the team `Content`. The review adds
+a second address, `POST /linear/improve`. The team `Improve` gets its
+own webhook in Linear, with this address and its own signing secret. So
+nothing changes for the team `Content`.
+
+How the receiver handles a message at the new address:
+
+1. It makes the checks of today: the signature, the time of the
+   message, and that a person made the change. A change that the
+   application `Govbase` made is dropped. So the statuses that the step
+   sets save nothing.
+2. It keeps only a change of the status of an issue.
+3. It maps the name of the new status to a row status, by the table of
+   section 10.4. `Expired` and every other name change no row.
+4. It sets `status` on the row of `section_reviews` with that
+   `issue_id`. For `Escalated`, the save changes only a row that has
+   another status. Then it answers 200. A message for an issue that no
+   row holds gets 200 and a log line.
+5. For `Escalated`, it goes on after the answer. This is the order of
+   the content gate: save, answer 200, then call out.
+
+The escalation, after the answer:
+
+1. It stops when the save changed no row, or when the row has a GitHub
+   issue number. So the same message two times makes one GitHub issue,
+   and a review gets one GitHub issue at most.
+2. It signs in to Linear as the application `Govbase`. It reads the
+   issue: its key, such as `IMP-12`, its address, its title, its
+   description and its comments.
+3. It keeps the comments that a person wrote, oldest first. With no
+   such comment, it sets the issue back to `Waiting` and the row back
+   to `waiting`, and it writes this comment on the issue: `Escalation
+   refused: write a comment that says what is wrong, then set Escalated
+   again.`
+4. It makes the GitHub issue with one request:
+   `POST /repos/govbasedev/parser-sdk/issues`.
+5. It saves the number of the GitHub issue on the row.
+6. It writes a comment on the Linear issue: `GitHub issue made:
+   <address>`.
+
+When the request to GitHub fails, the receiver sets the issue back to
+`Waiting` and the row back to `waiting`. It writes the comment
+`Escalation failed: <reason>. Set Escalated again.` So the person sees
+the failure at once, in the place where they work.
+
+The GitHub issue has a fixed form:
+
+| Part | Holds |
+| --- | --- |
+| Title | `Review IMP-12: stack: <heading or paper title>` |
+| Label | `section-review` |
+| What the person wrote | The comments of the person, oldest first. |
+| The fault | The description of the Linear issue, as the step wrote it: the question, the reason, the facts, the headings and the text. |
+| Link | The address of the Linear issue. |
+| Hidden data block | The id of the Linear issue, the document id, the position, the check and the run id. |
+
+- The receiver takes each `@` out of the text that it copies, as the
+  `publish` job does. So the issue notifies no person by accident.
+- The receiver cuts the body at 65,000 characters. GitHub takes at most
+  65,536. Check this number when it is built.
+- The issue does not name the person. The receiver never logs the name
+  or the email of a person, or text of an issue.
+- The issue gets no label `sdk-improvement` and no `check:` label. So
+  the caps of section 7.5 do not count it as an open proposal.
+- The receiver builds the issue from the Linear issue and the row. It
+  reads no file, and it runs no model.
+
+The receiver needs two new kinds of access. Section 12.1 lists the
+secrets:
+
+- **To Linear**, as the application `Govbase`: read an issue and its
+  comments, write a comment, set a status.
+- **To GitHub**: a fine-grained token for the `parser-sdk` repository
+  only, with the permission "Issues: write" and no other. It cannot
+  read or write code. Check the exact permission name when this is
+  built.
+
+### 10.7 The numbers
+
+`bun run store:read-run-report` shows, for each check: the reviews that
+wait, the real faults, the false alarms and the confirmed share. This
+query gives the counts:
+
+```sql
+SELECT check_id,
+  SUM(status IN ('confirmed', 'escalated')) AS real_faults,
+  SUM(status = 'false_alarm') AS false_alarms,
+  SUM(status = 'waiting') AS waiting
+FROM section_reviews
+GROUP BY check_id
+ORDER BY check_id
+```
+
+The confirmed share of a check is its real faults, divided by its real
+faults and its false alarms together.
+
+How the owner uses the numbers:
+
+- **A high confirmed share.** The check is right most of the time. It
+  can join `improve.startChecks` (section 5.3).
+- **A low confirmed share.** The check gives many false alarms. The
+  owner changes its benchmark, or keeps the check out of
+  `improve.startChecks`. The fault rate of that check in the scorecard
+  is higher than the truth.
+- **After a change of a benchmark.** A verdict is about the benchmark
+  of its run. So count only the reviews of the runs after the change.
+  A `run_id` starts with the time of its run, so a filter on `run_id`
+  does this.
+
+The numbers are rough while the reviews are few. With 24 real faults
+in 30 reviews, the confirmed share is 80%, and the true share is most
+likely between 63% and 90%.
+
+One metric goes to Grafana: `govbase_pipeline_section_reviews`, by
+`check` and `status`.
+
+### 10.8 What happens to an escalated issue
+
+An escalated issue is a report of a person. It has no patch and no
+measured numbers.
+
+- The owner reads it as any other issue of `parser-sdk`. The owner
+  fixes the fault by hand, gives it to an agent by hand, or closes it.
+- The label `implement` does nothing on it (section 8).
+- It is not a proposal. The agent can still propose a change for its
+  check.
+- A later status in Linear changes the row. It does not change the
+  GitHub issue. A person closes the GitHub issue by hand.
+
+A later step can join the two paths. The `fetch` job then gives each
+open escalated issue to the agent, with the comment of the person, and
+adds its document to the target documents. This is decision 23. It is
+not part of the first build of the review.
+
+### 10.9 Failures
+
+The step logs a failure and counts it, as in section 6.6:
+
+- `Improve board failed: <what>: <reason>`: Linear did not answer, or
+  it refused a request. The step expires nothing and sends nothing in
+  that run. The check rows, the bundle and the start call come before
+  the review work, so they are not touched.
+- `Improve review lost: <issue id>`: Linear held a verdict that the
+  store did not hold. The step saved it.
+- `Improve escalation lost: <issue id>`: a review is `Escalated` in
+  Linear, or `escalated` in the store, and it has no GitHub issue
+  number. The receiver did not finish the escalation. A person sets the
+  issue to `Waiting` and then to `Escalated` again. An alarm fires for
+  this line.
+
+The receiver logs one line for each message, as it does today. The new
+lines are `Escalation made: <issue id>: <number>`, `Escalation
+refused: no comment: <issue id>` and `Escalation failed: <issue id>:
+<reason>`.
+
+Two messages can arrive in the wrong order, and a message can be lost.
+The read of Linear in the next run of the step repairs a verdict, as
+for the content gate.
+
+### 10.10 Code shape
+
+In the pipeline:
+
+| Place | Change |
+| --- | --- |
+| `src/domain/buildImproveStep/` | The review work of section 10.3: the repair, the expiry and the pick. It also yields `ReviewBoard`. |
+| `src/domain/buildReviewIssue/` | The title and the description of one review issue, from the fault, the headings and the text. |
+| `src/infrastructure/createImproveStore/` | It reads and saves `section_reviews`, and it makes each review id. |
+| `src/infrastructure/createReviewBoard/` | Today it knows one team, `linear.teamKey`, with the statuses and the label of the content step. It takes the team and the status names from the step that starts it. |
+| `src/infrastructure/createListStore/` | `saveRunStart` and `saveSchema` also make `section_reviews`. |
+| `src/infrastructure/createPipelineConfig/` | The part `improve.review`. |
+| `tools/stores/readRunReport.mjs` | The numbers of section 10.7. |
+| `grafana/` | The reviews by check and status on the board `pipeline-improve.json`, and an alarm for a lost escalation. |
+| `test/` | A test for each new maker at the mirrored path, with coverage of 100%. |
+| `README.md`, `AGENTS.md` | The review, the third table and its two writers. |
+
+In `content-workers`:
+
+| Place | Change |
+| --- | --- |
+| `src/index.ts` | `POST /linear/improve` goes to the new handler. |
+| `src/receiver.ts` | The order of the work for a review message. The escalation runs after the answer, in `ctx.waitUntil`. |
+| `src/lib/reviewStore.ts` | The only file that names `section_reviews`. It reads a row, and it sets `status` and `github_issue_number`. |
+| `src/lib/rowStatus.ts` | The status names of the team `Improve`. |
+| `src/lib/linearClient.ts` | The sign-in, the read of an issue with its comments, a new comment and a new status. |
+| `src/lib/githubIssue.ts` | It builds the GitHub issue and sends it. |
+| `wrangler.jsonc` | The new settings of section 10.11. |
+| `test/` | Tests with a local D1 database. No test sends a request to Linear or to GitHub. `storeAccess.test.ts` also allows a write of the two columns of `section_reviews`. |
+| `README.md`, `AGENTS.md` | Two rules change: "the receiver sends no request" and "the receiver changes one column". |
+
+In `parser-sdk`: the label `section-review`, and no code.
+
+### 10.11 Config
+
+The new part of the pipeline config, in both committed files:
+
+```yaml
+improve:
+  review:
+    mode: none
+    mostWaitingReviews: 20
+    checks: [stack, repeat, long, thin, oversize, unsplit, shred]
+    mostListedHeadings: 40
+    mostTextCharacters: 20000
+    teamKey: IMP
+    statuses:
+      waiting: Waiting
+      confirmed: Confirmed
+      falseAlarm: False alarm
+      escalated: Escalated
+      expired: Expired
+```
+
+- `mode` is `person` or `none`. Both committed files hold `none`. The
+  owner sets `person` when the team and the webhook are there.
+- The address of Linear, the sign-in, the waits and
+  `archiveAfterInDays` stay in the part `linear`, for both steps.
+
+The new settings of the receiver:
+
+| Name | Kind | Holds |
+| --- | --- | --- |
+| `LINEAR_IMPROVE_WEBHOOK_SECRET` | Worker secret | The signing secret of the webhook of the team `Improve`. |
+| `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | Worker secrets | The sign-in of the application `Govbase`. |
+| `GITHUB_ISSUE_TOKEN` | Worker secret | The token of section 10.6. |
+| `CONFIRMED_STATUS_NAME`, `FALSE_ALARM_STATUS_NAME`, `ESCALATED_STATUS_NAME` | Variables | The status names of the team `Improve`. `WAITING_STATUS_NAME` is there today. |
+| `LINEAR_URL`, `LINEAR_TOKEN_URL` | Variables | The two addresses of Linear. |
+| `GITHUB_ISSUES_URL` | Variable | `https://api.github.com/repos/govbasedev/parser-sdk/issues` |
+| `ESCALATION_LABEL` | Variable | `section-review` |
+
+### 10.12 Set-up that the owner does
+
+An agent sends no request to Linear or to the Cloudflare API, and the
+owner adds each secret. So the owner does these steps:
+
+1. **Linear: the team.** A public team `Improve` with the key `IMP`.
+   Five statuses: `Waiting`, `Confirmed`, `False alarm`, `Escalated`
+   and `Expired`.
+2. **GitHub: the label and the token.** The label `section-review` in
+   `parser-sdk`, and the token of section 10.6.
+3. **Cloudflare: the secrets.** The four Worker secrets of section
+   10.11.
+4. **Linear: the webhook.** After the receiver is deployed: one webhook
+   for the team `Improve` only, with the data change event Issues. Its
+   address is
+   `https://govbase-content-workers.<subdomain>.workers.dev/linear/improve`.
+   Its signing secret is the Worker secret
+   `LINEAR_IMPROVE_WEBHOOK_SECRET`.
+5. **The pipeline config.** `improve.review.mode: person`.
+
+### 10.13 Not tested yet
+
+Nothing of this part was tested with Linear or with GitHub. Test these
+points first:
+
+- That the application `Govbase` can make and read issues in a second
+  team with the sign-in of today.
+- How the receiver can tell a comment of a person from a comment of the
+  application, when it reads the comments of an issue.
+- That a change of the application comes with a maker that is not
+  `user`, also in the new team. The receiver of today relies on this.
+- The exact name of the GitHub permission, and the longest body that
+  GitHub takes for an issue.
+- The plan of the Linear workspace. On the Free plan a workspace holds
+  at most 250 issues, for both teams together. Linear's pricing page
+  does not say if an archived issue counts.
+
+## 11. The coding agent: a ranking of five
 
 Words used in this section:
 
@@ -1044,10 +1591,10 @@ Words used in this section:
   final and can change.
 
 The facts in this section were read on 25 November 2026, on each
-provider's own pages. Section 17 lists the pages. "Not confirmed" means
+provider's own pages. Section 18 lists the pages. "Not confirmed" means
 that no provider page said it.
 
-### 10.1 What the agent must do
+### 11.1 What the agent must do
 
 The harness of sections 7 and 8 fixes the agent's job. The agent runs
 inside one job of a GitHub workflow. That job runs on a runner, which
@@ -1072,7 +1619,7 @@ machines and ends with its own PR. That fits less well, for two
 reasons. The first result must be an issue, not a PR. And the measure
 job must run in a place that the agent cannot change.
 
-### 10.2 The ranking
+### 11.2 The ranking
 
 | Rank | Agent | Runs inside our job | Reads `AGENTS.md` | Trains on our data | Price | State |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1082,7 +1629,7 @@ job must run in a place that the agent cannot change.
 | 4 | Cursor | Yes: the Cursor CLI, headless. Its hosted agents do not. | Yes for the hosted agents. Not confirmed for the CLI. | No, with Privacy Mode on. | A plan of $30 each month or more, then by token. | The cloud agents API is a public beta. |
 | 5 | Devin (Cognition) | No. It is a hosted agent with an API. | Yes, the first 16 KiB. | Yes by default. A paid plan can turn it off. | A plan of $20 to $200 each month, then credits. The price of one run is not published. | API v3, from February 2026. |
 
-### 10.3 Notes on each agent
+### 11.3 Notes on each agent
 
 **1. Claude Code**
 
@@ -1095,7 +1642,7 @@ job must run in a place that the agent cannot change.
   `CLAUDE.md`, which is the set-up of this workspace. It needs version
   2.1.277 or later. The headless page says to add the flag `--bare` in
   CI. It is not confirmed that `AGENTS.md` is still read with that
-  flag. The prompt of section 18 starts with "Read AGENTS.md first", so
+  flag. The prompt of section 19 starts with "Read AGENTS.md first", so
   the rules are read in both cases.
 - **Data.** With an API key, Anthropic's Commercial Terms apply.
   Anthropic does not train on the code or the prompts unless the
@@ -1195,7 +1742,7 @@ job must run in a place that the agent cannot change.
   the bundle to Devin, wait, and get the patch back. The gate then
   runs on our side.
 
-### 10.4 Agents that are not in the five
+### 11.4 Agents that are not in the five
 
 | Agent | Why not |
 | --- | --- |
@@ -1207,7 +1754,7 @@ job must run in a place that the agent cannot change.
 | Kiro (AWS) | A label or a comment gives a PR. A result that is only an issue is not confirmed. It has no REST API. |
 | Amazon Q Developer for GitHub | It ends on 30 January 2027. |
 
-### 10.5 The proposal
+### 11.5 The proposal
 
 1. Use **Claude Code**, as the headless command in the agent job, paid
    for with an API key.
@@ -1224,7 +1771,7 @@ Claude wrote this ranking, and Claude Code is first in it. Claude Code
 and Codex are close. The test in point 3 checks the ranking with
 numbers.
 
-### 10.6 The price of one run
+### 11.6 The price of one run
 
 No provider gives a price for one run. This is an estimate, for a run
 that reads 10 million cached tokens and 1 million new tokens, and
@@ -1236,7 +1783,7 @@ writes 0.2 million tokens:
 Measure the real cost in the first runs. The spend limit of the agent
 job caps it.
 
-## 11. Access and safety
+## 12. Access and safety
 
 Words used in this section:
 
@@ -1245,7 +1792,7 @@ Words used in this section:
 - **Least access**: each job gets only the access that its own work
   needs.
 
-### 11.1 Secrets
+### 12.1 Secrets
 
 | Secret | Used by | Where it is kept | Access it gives |
 | --- | --- | --- | --- |
@@ -1253,11 +1800,22 @@ Words used in this section:
 | R2 read keys | The `fetch` and `prepare` jobs | `parser-sdk` Actions secrets | Read the `govbase` bucket. No write. |
 | The agent's key | The `agent` job | `parser-sdk` Actions secrets | Calls to the agent's model. |
 | GitHub App key | The `open-pr` job | `parser-sdk` Actions secrets | Push a branch and open a PR in `parser-sdk`. |
+| `secrets.linear.clientId`, `secrets.linear.clientSecret` | The improve step, for the review | The pipeline's config secret. They are there today, for the content step. | Read and write issues in Linear, as the application `Govbase`. |
+| `LINEAR_IMPROVE_WEBHOOK_SECRET` | The receiver | Worker secret of `content-workers` | None. It proves that a message is from Linear. |
+| `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | The receiver, for an escalation | Worker secrets of `content-workers` | Read and write issues in Linear, as the application `Govbase`. |
+| `GITHUB_ISSUE_TOKEN` | The receiver, for an escalation | Worker secret of `content-workers` | Read and write issues in `parser-sdk`. No code. |
 
 The owner adds each secret. No agent adds or changes one. The
 workflows hold no D1 token and no pipeline secret.
 
-### 11.2 Documents are not trusted
+`GITHUB_ISSUE_TOKEN` can also add a label to an issue, and it acts as
+the person who made it. So a holder of this token can add the label
+`implement` to a proposal that passed the gate. The PR still waits for
+the owner's review. A GitHub App with access to issues only closes this
+gap: the implement workflow can refuse a label that an App added. An
+App needs more code in the receiver. See decision 21.
+
+### 12.2 Documents are not trusted
 
 The raw files and the section copies are text that councils and their
 suppliers wrote. A document can hold a prompt injection. The design
@@ -1272,15 +1830,25 @@ limits what such text can do:
 - A person reads the issue before any code change starts, and reviews
   the PR before a merge.
 - The prompt says that document text is data and never an instruction.
+- The review of section 10 has no agent in it. The step and the
+  receiver copy text, and they run no model. A person reads the text
+  in Linear. An escalated GitHub issue holds document text and the
+  comment of a person, and it starts no workflow.
 
-### 11.3 No request to a council
+### 12.3 No request to a council
 
 The workspace rule says that no request to a source's address may come
 from the local computer, and that all such requests go through the
 browser or the relay service. This design makes no such request from
 any place:
 
-- The step reads D1 and R2, and calls GitHub.
+- The step reads D1 and R2, and calls GitHub and Linear.
+- The receiver reads and writes D1, and calls Linear and GitHub.
+- A text that goes into a Linear issue has every image taken out. So
+  the browser of the person asks no council for an image. The escalated
+  GitHub issue is a copy of that text. The link to the paper stays a
+  link, as in the issues of the content step: nothing asks for it until
+  a person clicks it.
 - The workflows read R2 and GitHub. The raw files come from
   `bytes/<documentId>` in R2.
 - The replay and the measure script need no network.
@@ -1289,14 +1857,19 @@ any place:
   Codex turns the network off in its sandbox by default. For another
   agent, a filter on the runner can block outgoing connections.
 
-### 11.4 What the papers hold
+### 12.4 What the papers hold
 
 The papers are public. Some name private persons. An issue shows
 headings and short pieces of text, in a private repository. Choose an
-agent provider that does not train its models on this data. Section 10
+agent provider that does not train its models on this data. Section 11
 gives this for each agent.
 
-## 12. Costs
+A review issue shows up to 20,000 characters of a section to the
+members of the Linear workspace. Linear then holds that text, as it
+holds the sections of the content step. An escalated issue puts the
+same text in the private `parser-sdk` repository.
+
+## 13. Costs
 
 Words used in this section:
 
@@ -1311,7 +1884,10 @@ These numbers are rough. Measure them in the first runs.
 | The step, D1 writes | One row for each due paper, and one for each fault. | Inside the paid plan. `mostSavedRows` caps a run. |
 | The step, R2 | Up to 200 reads and 201 writes for a run with a bundle. | Less than one cent. |
 | Runner minutes | About 60 to 90 minutes for a run that starts the agent. A few minutes for a run that stops at a cap. | $0.006 for a Linux minute, on GitHub's price page of 25 November 2026. So about $0.36 to $0.54 for a run, after the minutes that the plan includes. |
-| The agent | One session of up to 45 minutes for a run. | About $5 to $12 for a run, by model. See section 10.6. |
+| The agent | One session of up to 45 minutes for a run. | About $5 to $12 for a run, by model. See section 11.6. |
+| The review, Linear | At most 20 new issues for a run, and a read of the issues that wait. | No price for a second team. The Free plan allows 2 teams and 250 issues. The Basic plan allows 5 teams and has no issue limit, at $10 for each user each month, billed for a year. From Linear's pricing page of 11 December 2026. |
+| The review, the receiver | One message for each change of an issue. Some requests more for an escalation. | Inside the Cloudflare plan of today. |
+| The review, the person | One issue to read for each review. | The time of the person. This is the main cost of the review, and it was not measured. |
 
 What limits the cost:
 
@@ -1322,23 +1898,28 @@ What limits the cost:
   the agent has one.
 - With an empty `startChecks` list, the cost of the loop is the step
   alone.
+- At most `improve.review.mostWaitingReviews` reviews wait at one time.
+  So the work of the person does not pile up.
 
-## 13. The workspace rules that this design touches
+## 14. The workspace rules that this design touches
 
 Words used in this section: none.
 
 | Rule | Where it is | What this design does |
 | --- | --- | --- |
 | No parsing code in the pipeline. | Pipeline `AGENTS.md` | The checks are an SDK function. The step only calls it. |
-| The owner chooses every table and column. | Pipeline `AGENTS.md` | The two tables are a proposal. See decision 2. |
+| The owner chooses every table and column. | Pipeline `AGENTS.md` | The three tables are a proposal. See decisions 2 and 17. |
+| Every step owns its rows. Only `temporary_section_gates` and `articles` have more than one writer. | Pipeline `AGENTS.md` | `section_reviews` has two writers: the step and the receiver. This needs the owner's yes. See decision 18. |
 | No step keeps a history in a bucket. | Pipeline `AGENTS.md` | The bundle files need the owner's yes. See decision 3. |
 | Only three store makers yield `FileBucket`. | Pipeline `AGENTS.md` | `createImproveStore` is a fourth. The rule text changes with the code. |
-| Each step has one kind of run. | Pipeline `AGENTS.md` | The step has one kind. An empty `startChecks` list is data, not a run mode. |
-| No request to a source from the local computer. | Workspace `.claude/AGENTS.md` | No part makes such a request. See section 11.3. |
+| Each step has one kind of run. | Pipeline `AGENTS.md` | The step has one kind. An empty `startChecks` list is data, not a run mode. `improve.review.mode` is a value of the same kind as `content.sectionGate.mode`. |
+| The receiver sends no request, and it changes one column of one table. | `content-workers` `AGENTS.md` | The review adds requests to Linear and to GitHub, and writes of two columns of `section_reviews`. The rule text changes with the code. See decisions 21 and 22. |
+| An agent never sends a request to Linear or to the Cloudflare API. | `content-workers` `AGENTS.md` | The owner does the set-up of section 10.12. |
+| No request to a source from the local computer. | Workspace `.claude/AGENTS.md` | No part makes such a request. See section 12.3. |
 | One `README.md` in each app, and no other documentation. | Workspace `AGENTS.md`, rule 8 | The prompt is not a markdown file. See decision 12. Both READMEs get the new parts. |
 | An agent adds no comments to code. | Workspace `AGENTS.md`, rule 9 | The prompt says so. |
 | An agent uses the `reviewer` agent after a code change. | Workspace `AGENTS.md`, rule 11 | The reviewer's file is in the workspace repository. A cloud agent with access to `parser-sdk` only cannot read it. See decision 13. |
-| No backwards compatibility. | Workspace `AGENTS.md`, rule 12 | The prompt says so. This design adds a step, two tables and new files. It removes nothing, so nothing stops working. |
+| No backwards compatibility. | Workspace `AGENTS.md`, rule 12 | The prompt says so. This design adds a step, three tables and new files. It removes nothing, so nothing stops working. `createReviewBoard` gets its team from the step that starts it, and the content step changes in the same change. |
 | A change to the markdown is a major release. | SDK `AGENTS.md` | The issue names the release level. |
 
 One more fact matters here. A cloud agent that works in `parser-sdk`
@@ -1346,7 +1927,7 @@ alone sees the SDK's `AGENTS.md`, but not the workspace `AGENTS.md`
 "two folders up". So the prompt repeats the workspace rules that
 apply.
 
-## 14. Risks and limits
+## 15. Risks and limits
 
 Words used in this section: none.
 
@@ -1368,7 +1949,7 @@ Words used in this section: none.
    workflow today. An expected file of the corpus holds the byte count
    of each image, and the SDK README says that a PNG can differ by a
    byte between platforms. So the corpus suite can fail on a Linux
-   runner. This must be tested first. See section 15, step 1.
+   runner. This must be tested first. See section 16, step 1.
 7. **A fix that needs a reading value cannot be proposed.** Values
    such as `headingLeastSizeShare` are in the pipeline config and in
    `corpus/reading.json`. The agent may not change them. It names such
@@ -1384,12 +1965,29 @@ Words used in this section: none.
 11. **The corpus grows.** Raw PDF files make the repository larger.
     The prompt asks for the smallest files that show the fault. A size
     limit for one entry is part of the path guard.
-12. **Agent products change fast.** The facts of section 10 were read
+12. **Agent products change fast.** The facts of section 11 were read
     on 25 November 2026. Read them again before the build. One
     example: Google said on 29 October 2026 that it closes Jules, and
     Jules shuts down on 31 December 2026.
+13. **The review finds false alarms only.** The step picks from the
+    sections that fail a check. A wrong section that passes every
+    check is never picked, so the review does not show what the checks
+    miss.
+14. **A verdict is the reading of one person.** One person reads each
+    review, one time. Two people can differ on a heading. And 30
+    reviews give a rough share only, see section 10.7.
+15. **The review depends on Linear and on its webhook.** A lost
+    message is repaired by the read of Linear in the next run. A lost
+    escalation is not repaired: a person sets the status again, see
+    section 10.9.
+16. **A second token that expires.** `GITHUB_ISSUE_TOKEN` has an end
+    date, as the start token has. Each escalation then fails, and the
+    person reads `Escalation failed` on the issue in Linear.
+17. **The issue limit of Linear's Free plan.** On that plan the two
+    teams share 250 issues. The content step makes up to 30 issues in
+    a run, and the review up to 20.
 
-## 15. Order of work
+## 16. Order of work
 
 Words used in this section: none.
 
@@ -1400,23 +1998,27 @@ Words used in this section: none.
 2. **Pipeline: the step, report only.** The two tables, the store, the
    config with an empty `startChecks`, the metrics, the scripts. Run
    it for some days and read the scorecard.
-3. **Calibrate.** The owner labels about 30 faults for each check. Set
-   the benchmarks and the `startChecks` list from that sample.
-4. **The harness with no agent.** `improve-propose.yml` with the
+3. **The review.** The table `section_reviews`, the team in Linear,
+   the review work of the step, and the new address of the receiver.
+   First with the three verdict statuses only. Then the escalation to
+   GitHub.
+4. **Calibrate.** A person reviews about 30 faults for each check. Set
+   the benchmarks and the `startChecks` list from the confirmed shares.
+5. **The harness with no agent.** `improve-propose.yml` with the
    `fetch`, `measure` and `publish` jobs. Test it with a patch written
    by hand, on a real bundle. This proves the gate before any agent
    cost.
-5. **The agent job.** Add the chosen agent. In its first runs, the
+6. **The agent job.** Add the chosen agent. In its first runs, the
    `publish` job writes the proposal to the run summary only. Then it
    writes issues.
-6. **The code change.** `improve-implement.yml`, the GitHub App and
+7. **The code change.** `improve-implement.yml`, the GitHub App and
    branch protection on `main`.
-7. **The loop.** The Grafana board by SDK version. Later, the release
+8. **The loop.** The Grafana board by SDK version. Later, the release
    and clean-up workflows of the older draft, if the owner wants them.
 
 Each app gets a branch with the same name, as the workspace rules say.
 
-## 16. Open decisions for the owner
+## 17. Open decisions for the owner
 
 Words used in this section: none.
 
@@ -1430,15 +2032,24 @@ Words used in this section: none.
 | 6 | Papers with scanned pages. | Check and count them. Do not send them to the agent yet. A scanned page has no heading today, and that is its own piece of work. |
 | 7 | What a regression is. | The gate of section 7.3: no lost word and no lost good heading. A stricter rule, "a clean document does not change at all", blocks every wide fix for aim 2. |
 | 8 | Table bars in `word_count`. | Keep the count as it is for now. The `fetch` job marks a section that is more than half table lines, so the agent passes over it. Decide the word rule in its own change, because the MCP server and the index use the count. |
-| 9 | The coding agent, and how it is paid for. | Claude Code with an API key and the model `claude-opus-5-5`. Codex as the second agent, for a test on the same bundles. See section 10.5. |
+| 9 | The coding agent, and how it is paid for. | Claude Code with an API key and the model `claude-opus-5-5`. Codex as the second agent, for a test on the same bundles. See section 11.5. |
 | 10 | The action that starts the code change. | The label `implement`. |
 | 11 | The caps: 3 open proposals, 3 proposals for each run, 45 minutes for the agent. | As listed. |
 | 12 | Where the prompt text is kept. The app rule allows no markdown file but `README.md` and `AGENTS.md`. | A text file, `tools/improve/prompt.txt`, in `parser-sdk`. It is input for a program, not documentation. |
 | 13 | The `reviewer` agent in the cloud. | Its brief is copied into the prompt of the agent job. The gate and the owner's PR review do the rest. |
-| 14 | GitHub setup that only the owner can do: branch protection on `main`, the start token, the R2 read keys, the GitHub App. | The owner does each one when its step of section 15 needs it. |
+| 14 | GitHub setup that only the owner can do: branch protection on `main`, the start token, the R2 read keys, the GitHub App. | The owner does each one when its step of section 16 needs it. |
 | 15 | The release after a merge. | By hand, as today. The workflows of the older draft can come later. |
+| 16 | What a dubious section is, and how many go to a person. | A section with a fault. At most 20 reviews wait at one time. Each check gets the same number, and the pick inside a check is random. See section 10.2. |
+| 17 | The table `section_reviews` and its columns. | As in section 10.5. With the naming rule of the content store, its name is `temporary_section_reviews`. |
+| 18 | `section_reviews` has two writers: the step and the receiver. | Yes, as `temporary_section_gates` has. |
+| 19 | The new team in Linear: its name, its key and its statuses. | The team `Improve` with the key `IMP`, named for its step as `Content` is. The statuses `Waiting`, `Confirmed`, `False alarm`, `Escalated` and `Expired`. No label. |
+| 20 | How a person escalates. | The status `Escalated`, with a comment that says what is wrong. With no comment, the receiver sets the issue back to `Waiting` and says why. |
+| 21 | Which program makes the GitHub issue, when, and with which access. | The receiver, at once, so the person gets the address of the GitHub issue as a comment in Linear. A fine-grained token for issues in `parser-sdk` only. A GitHub App is safer and needs more code, see section 12.1. |
+| 22 | Where the receiver of the new team runs. | In `content-workers`, at a second address with its own webhook and signing secret. The name of the app says content, and its job is the receiver of every human gate. |
+| 23 | What the loop does with an escalated issue. | In the first build: nothing. The owner reads it as any issue. Later: the `fetch` job gives the open escalated issues to the agent, see section 10.8. |
+| 24 | Set-up of the review that only the owner can do: the team, the webhook, the label, the token and the Worker secrets. | The owner does the steps of section 10.12 when step 3 of section 16 needs them. |
 
-## 17. How the numbers were made
+## 18. How the numbers were made
 
 Words used in this section: none.
 
@@ -1466,7 +2077,7 @@ Words used in this section: none.
   measured on 18 November 2026 on text from SDK 0.13.0.
 - **The scripts.** They ran from a scratch folder and are not kept.
 
-### 17.1 Pages read for section 10
+### 18.1 Pages read for section 11
 
 Four research agents read these pages for Claude on 25 November 2026.
 Claude did not open each page again. Claude checked two facts with a
@@ -1534,7 +2145,23 @@ The agents that are not in the five:
 - <https://kiro.dev/docs/web/github/>
 - <https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/amazon-q-for-github.html>
 
-## 18. The prompt for the agent job (draft)
+### 18.2 Pages read for section 10
+
+One research agent read these pages of Linear for Claude on 11 December
+2026. Claude did not open each page again. They give the teams, the
+issues and the price of each plan, the webhook rules, and the request
+limits: 5,000 requests each hour for an application.
+
+- <https://linear.app/pricing>
+- <https://linear.app/developers/webhooks>
+- <https://linear.app/developers/rate-limiting>
+
+What the receiver does today is from the README of `content-workers`.
+What the content step does in Linear is from the **Content** section of
+the pipeline README. The limit of 65,536 characters for the body of a
+GitHub issue is from Claude's memory, not from a page.
+
+## 19. The prompt for the agent job (draft)
 
 Words used in this section: none.
 
@@ -1607,7 +2234,7 @@ Do not commit. Do not push. Do not open an issue or a PR. The
 workflow does that.
 ```
 
-## 19. An example issue
+## 20. An example issue
 
 Words used in this section: none.
 
