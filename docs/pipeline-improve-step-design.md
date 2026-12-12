@@ -87,8 +87,8 @@ Words used in this section:
 - **Check**: one yes or no test of a section, made from `heading`,
   `word_count` and `position` only.
 - **Fault**: a section that fails a check.
-- **Bundle**: the files that the step makes for the agent: a list of
-  the faults, and a copy of each failed section.
+- **Bundle**: what the agent gets: a list of the faults and of the
+  documents, and the text of each failed section.
 - **Patch**: a file that holds one code change.
 - **Proposal**: one change that the agent suggests, with its patch.
 - **Gate**: the tests that a proposal must pass before it becomes an
@@ -105,14 +105,14 @@ Parts A to E are built in this order. Part F needs part A only:
 
 | Part | What it does | Runs in | Needs the owner |
 | --- | --- | --- | --- |
-| A. Check | Finds the new papers, cuts their text into sections, applies the checks, saves the faults | The `improve` step | To agree the checks and the benchmarks |
-| B. Bundle | Copies the failed sections, writes the list, starts the agent | The `improve` step | To add one GitHub token |
+| A. Check | Finds the new papers, cuts their text into sections, applies the checks, counts the faults | The `improve` step | To agree the checks and the benchmarks |
+| B. Bundle | Writes the list of the faults and of the documents, and starts the agent with it. The workflow makes the rest of the bundle | The `improve` step and GitHub Actions in `parser-sdk` | To add one GitHub token |
 | C. Propose | The agent writes a change. A script measures it. An issue is made | GitHub Actions in `parser-sdk` | To read the issue |
 | D. Implement | On the label `implement`: measure again, then open a PR | GitHub Actions in `parser-sdk` | To add the label, then to review and merge the PR |
 | E. Close the loop | Release, parse again, check again. The numbers show the gain | The steps and tools of today | To release, as today |
 | F. Review | Sends a random sample of the faults to a person in Linear, where the whole trail of each review stays. Makes a GitHub issue when the person escalates | The `improve` step and the receiver | To make the team in Linear, then to review |
 
-Four choices shape the design:
+Five choices shape the design:
 
 1. **The checks are one function in the parser SDK.** The step calls
    it on the sections of each new text. The measure script calls it on
@@ -129,6 +129,10 @@ Four choices shape the design:
    wrong. A random sample of the faults goes to a person. So the owner
    knows from real documents how often each check is right. Section 10
    has this part.
+5. **The step keeps no data of its own.** As the content step, it
+   saves only its run rows. GitHub holds the bundle, Linear holds the
+   reviews, and Grafana holds the numbers. So the design adds no table
+   and no file. Section 6.3 has this choice.
 
 ## 3. The whole loop
 
@@ -145,14 +149,13 @@ sequenceDiagram
     participant Owner as Owner
 
     Chain->>Step: run after parse, ocr and content
-    Step->>D1: read the parse, scan and check rows, find the due papers
+    Step->>D1: read the parse, scan and run rows, find the due papers
     Step->>R2: read the text of each due paper
     Step->>Step: cut each text into sections, apply the checks
-    Step->>R2: save a copy of each failed section in the bundle
-    Step->>D1: save the checks and the faults
     alt enough new faults
-        Step->>Gh: start the propose workflow with the run id
-        Gh->>R2: get the bundle and the raw files
+        Step->>Gh: start the propose workflow, with the bundle list as input
+        Gh->>R2: get the raw files
+        Gh->>Gh: replay the text that the pipeline held, keep the bundle
         Gh->>Agent: bundle folder and prompt
         Agent-->>Gh: patch files and notes
         Gh->>Gate: measure each patch, before and after
@@ -169,6 +172,7 @@ sequenceDiagram
     else few new faults
         Step-->>Chain: report only
     end
+    Step->>D1: save the end of the run
 ```
 
 Part F, the review by a person, runs beside this loop. It does not hold
@@ -182,41 +186,48 @@ Words used in this section:
 - **Paper**: a document that a meeting links to, other than the meeting
   page itself, with a finished parse. The content step and the MCP
   server use the same meaning.
-- **Check row**: the row that the step saves for each paper it
-  checked, in the new table `paper_checks` of section 6.3.
+- **Current scan**: a scan whose `scans.ok_run_id` is not empty and
+  whose `scans.sdk_version` equals `documents.sdk_version`.
+- **Text time**: the time of the newest run that wrote the text of a
+  paper: its parse run, or its scan run when the scan is current and
+  newer. A run id starts with the time of its run, so the time is read
+  from the id.
 
 ### 4.1 The rule
 
 No table holds the sections, and a document file has no run id of its
 own. A parse writes the whole text of a document in one file. So the
-step decides what is new for each document, not for each section:
+step decides what is new for each document, not for each section. The
+step keeps no row for each paper. As the content step, it compares
+times with its own run rows:
 
-> A paper is due when its parse or its scan is newer than its check
-> row.
+> A paper is due when its text time is after the time of the newest
+> improve run that ended.
 
-In full, a paper is due when one of these is true:
+With no improve run that ended, every paper is due. The rule is code in
+the step, as every due rule of the pipeline is.
 
-- It has no check row.
-- Its `documents.ok_run_id` is not the `parse_run_id` of its check row.
-- It has a current scan, and that scan's `ok_run_id` is not the
-  `scan_run_id` of its check row. A scan is current when
-  `scans.ok_run_id` is not empty and `scans.sdk_version` equals
-  `documents.sdk_version`.
+The step checks at most `improve.mostCheckedPapers` papers in a run,
+the papers with the newest text time first. As for the content step, a
+paper that the cap leaves is not checked again until it gets a new
+text. So the first run, which finds every paper due, checks a sample
+only.
 
-The rule is code in the step, as every due rule of the pipeline is.
-
-### 4.2 Why a check row for each paper
+### 4.2 Why the run rows are enough
 
 A rule that takes the papers of the newest parse run misses papers in
 four cases. The due rule above does not:
 
 - A cloud parse run is 10 tasks. Each task has its own row in `runs`.
-- A parse run can still be live when the check starts.
+  The rule compares times, so it takes the papers of each task.
+- A parse run can still be live when the check starts. The step is
+  not ready while a run of the newest parse or OCR group has no end
+  time, see section 6.6. So no text is written after the check.
 - The owner can have the documents of one SDK version parsed again,
   with `bun run store:remove-document-rows -- <sdk version>`. The parse
-  runs after that give those documents new sections too.
-- A run that dies leaves its work for the next run. With a check row
-  for each document, the next run finds what is left.
+  runs after that give those documents a new text time.
+- A run that dies saves no end. So the next run compares with an older
+  run, and it checks the papers of the run that died again.
 
 ### 4.3 What the step reads
 
@@ -235,13 +246,15 @@ FROM documents d
 LEFT JOIN scans sc ON sc.files_id = d.files_id
   AND sc.ok_run_id IS NOT NULL
   AND sc.sdk_version = d.sdk_version
-LEFT JOIN paper_checks c ON c.files_id = d.files_id
 WHERE d.ok_run_id IS NOT NULL
-  AND (c.files_id IS NULL
-    OR c.parse_run_id != d.ok_run_id
-    OR c.scan_run_id != COALESCE(sc.ok_run_id, ''))
+  AND substr(MAX(d.ok_run_id, COALESCE(sc.ok_run_id, '')), 1, 16) >
+    COALESCE((SELECT substr(MAX(id), 1, 16) FROM runs
+      WHERE step = 'improve' AND ended_at_unix_ms IS NOT NULL), '')
 ORDER BY d.files_id
 ```
+
+The first 16 characters of a run id are its time, such as
+`20261126T020412Z`.
 
 The step does not send this query. A step may read the tables and the
 files of an earlier step only through that step's reader. So it uses
@@ -253,7 +266,7 @@ the readers that exist and compares in memory:
   SDK version of the parse that the scan read.
 - `ListStoreReader` gives the links, so the step knows which documents
   are papers, and each paper's title and address.
-- Its own reader gives the check rows.
+- Its own reader gives the newest improve run that ended.
 
 For each due paper, the step then gets its sections:
 
@@ -441,27 +454,19 @@ Each run logs a scorecard for the papers it checked:
 The same numbers go to Grafana as metrics, with the SDK version as a
 label. So one chart shows the fault rate of each SDK version over time.
 
-D1 also answers the main question of the loop, "did the last release
-help?", at any time:
+Grafana also answers the main question of the loop, "did the last
+release help?". A chart divides `govbase_pipeline_section_faults` by
+`govbase_pipeline_checked_sections`, for each SDK version. That is the
+fault rate of each version. The step keeps no fault, so each run counts
+only the papers that it checked. The chart adds up the runs.
 
-```sql
-SELECT d.sdk_version, f.check_id, COUNT(*) AS faults
-FROM section_faults f
-JOIN paper_checks c ON c.files_id = f.files_id
-JOIN documents d ON d.files_id = f.files_id
-  AND d.ok_run_id = c.parse_run_id
-GROUP BY d.sdk_version, f.check_id
-ORDER BY d.sdk_version, f.check_id
-```
+Grafana keeps a metric only for the time of its plan. On the Free plan
+this is 14 days, by Claude's memory: check it. An answer about an
+older time needs a longer plan.
 
-The fault rate of a version is its faults divided by the sections of
-the papers with that version. No table holds the sections, so the
-check row of each paper keeps its count, `section_count`.
-
-After a release, old and new versions are both in the database. New
-documents get the new version. An older document keeps its version
-until the owner has it parsed again, see section 9. In that time the
-query compares the versions side by side.
+After a release, new documents get the new version. An older document
+keeps its version until the owner has it parsed again, see section 9.
+In that time the chart shows the versions side by side.
 
 ### 5.5 Where the check code is
 
@@ -497,6 +502,9 @@ Words used in this section:
   in the bundle. The measure script uses it to find a regression.
 - **Start call**: the request to GitHub that starts the propose
   workflow.
+- **Workflow artifact**: a file that a run of a GitHub workflow saves.
+  GitHub keeps it for a set number of days, and another workflow can
+  download it.
 
 ### 6.1 Place in the chain
 
@@ -516,90 +524,61 @@ The step is the last step of the chain:
 
 1. The step takes its run place from the run guard and saves its row in
    `runs`, with the step `improve`.
-2. It reads the parse rows, the scan rows and its own check rows. It
-   finds the due papers by the rule of section 4.
+2. It reads the parse rows, the scan rows and the newest improve run
+   that ended. It finds the due papers by the rule of section 4, at
+   most `improve.mostCheckedPapers` of them.
 3. With no due paper, it ends with `StepHasNoWork`.
 4. For each due paper, it reads the text, cuts it into sections and
-   applies `readSectionFaults`, as section 4.3 says.
+   applies `readSectionFaults`, as section 4.3 says. It keeps the
+   faults of the run in memory.
 5. It chooses the target documents and the control documents (section
    6.4).
-6. For each fault of a target document, it reads the text of the paper
-   again, and saves a copy of the section, from `byteStart` to
-   `byteEnd`, in the bundle.
-7. It saves `bundle.json`.
-8. It saves the rows. For each due paper, one call holds its check
-   row, a delete of its old fault rows, and its new fault rows.
-9. When the start rule is met, it sends the start call (section 6.5).
-10. When `improve.review.mode` is `person`, it does the review work of
-    section 10.3.
-11. It logs the scorecard, sends the metrics, and saves the end of the
-    run.
+6. When the start rule is met, it sends the start call, with the list
+   of section 6.4 (section 6.5).
+7. When `improve.review.mode` is `person`, it does the review work of
+   section 10.3.
+8. It logs the scorecard, sends the metrics, and saves the end of the
+   run.
 
-The files are saved before the rows, and the start call comes after
-both. So a row never names a file that is not there, and the agent
-never starts for a run whose rows are not saved. The review work comes
-after the start call. So a failure in Linear holds back nothing.
+The step saves the end of its run last. A run that dies saves no end,
+so the next run checks its papers again (section 4.2). The review work
+comes after the start call. So a failure in Linear holds back nothing.
 
 ### 6.3 The store
 
-The step owns two new tables. This is a proposal:
+The step keeps no table and no file of its own. As the content store,
+its store is the rows of `runs` with the step `improve`, in
+`createImproveStore`, and nothing more:
 
-```sql
-CREATE TABLE IF NOT EXISTS paper_checks (
-  files_id TEXT PRIMARY KEY REFERENCES files (requests_id),
-  run_id TEXT NOT NULL REFERENCES runs (id),
-  parse_run_id TEXT NOT NULL REFERENCES runs (id),
-  scan_run_id TEXT NOT NULL,
-  section_count INTEGER NOT NULL
-);
+- A run saves its row when it starts, and its end time when it ends.
+- The store reads the newest improve run with an end time, for the due
+  rule of section 4.1.
+- It makes each review id, because domain code names no host runtime
+  (section 10.5).
+- `runs.step` is a plain text column, so the step `improve` changes no
+  table.
 
-CREATE TABLE IF NOT EXISTS section_faults (
-  files_id TEXT NOT NULL REFERENCES files (requests_id),
-  position INTEGER NOT NULL,
-  check_id TEXT NOT NULL,
-  PRIMARY KEY (files_id, position, check_id)
-);
-```
+The other data of the step lives outside the pipeline:
 
-| Table | One row is | Columns |
+| Data | Where it is | Kept for |
 | --- | --- | --- |
-| `paper_checks` | A paper that the step checked. | `files_id`, the document id. `run_id`, the improve run that checked it. `parse_run_id`, the paper's `documents.ok_run_id` at that time. `scan_run_id`, the `ok_run_id` of its current scan at that time, or an empty text. `section_count`, the sections of its text, for the fault rate of section 5.4. |
-| `section_faults` | One failed check of one section. | `files_id` and `position`, the section as `readMarkdownSections` gives it, see section 4.3. `check_id`, such as `stack`. |
+| The list of the faults and of the documents for the agent | An input of the start call, then a workflow artifact in `parser-sdk` (section 6.4) | 30 days |
+| The text of each failed section, as the pipeline held it | The same artifact. The `fetch` job makes it with a replay (section 6.4) | 30 days |
+| The fault counts of each run, by check and SDK version | Metrics in Grafana (section 5.4) | The time of the Grafana plan |
+| The reviews and their verdicts | Issues in Linear (section 10.5) | As long as Linear keeps the issue |
 
-- A paper with no fault has a `paper_checks` row and no
-  `section_faults` row.
-- The fault rows of a paper are replaced each time the paper is
-  checked. So the table holds the faults of the current parse only.
-  When a new SDK fixes a fault, its row goes.
-- The list run makes the two tables with the others, as it does for
-  every table.
-- The MCP server and the site do not read these tables.
-- The review adds no table. Linear holds its trail, see section 10.5.
-- The pipeline rule says that each table of a store with files has the
-  name of its folder, as `files`, `documents` and `scans` have. This
-  store has its files under `improve/`, and two tables with other
-  names. See decision 2.
+- The step keeps no fault. So no list of the faults of all papers
+  exists. Each run knows the faults of the papers that it checked.
+- The MCP server and the site read nothing of the step.
 
-The step also owns new files in the R2 bucket:
-
-| Key | Holds |
-| --- | --- |
-| `improve/<runId>/bundle.json` | The list of section 6.4. |
-| `improve/<runId>/sections/<documentId>/<position>.md` | A copy of one failed section, as it was when the step checked it. |
-
-The copy is needed because a later parse writes over
-`documents/<documentId>.md`. The issue must show the text that the
-pipeline held when the fault was found.
-
-These files are a new kind for the pipeline: a set of files for each
-run, for a reader outside the pipeline. The pipeline rule says that no
-step keeps a history in a bucket. So this needs the owner's yes, see
-decision 3. A lifecycle rule on the bucket deletes `improve/` files
-after 30 days.
+Section 6.9 gives three other places for the data. Each of them keeps
+the faults of all papers, and each adds a table or a file.
 
 ### 6.4 The bundle
 
-`bundle.json` holds what the workflows need, so they never read D1:
+The step writes no bundle file. It sends a list in the start call, and
+the `fetch` job of section 7.2 makes the bundle from it. The list holds
+what the workflows need, so they never read D1:
 
 ```json
 {
@@ -626,10 +605,7 @@ after 30 days.
       "documentId": "e548a2c5…",
       "title": "Sustainability appraisal, appendix C",
       "url": "https://council.example/documents/s1234/appendix-c.pdf",
-      "sections": [
-        { "position": 0, "heading": "", "wordCount": 12, "faults": [] },
-        { "position": 1, "heading": "Legend", "wordCount": 0, "faults": ["stack"] }
-      ]
+      "faults": [{ "position": 1, "checkId": "stack" }]
     }
   ],
   "controls": [
@@ -650,16 +626,32 @@ The numbers and the names in this example are made up.
   one value of it.
 - `url` is the listed address of the document. The SDK needs it as
   `documentUrl`, to resolve a relative link. Nothing fetches it.
+- **No section text.** The list gives the position and the check of
+  each fault, not the text. The `fetch` job gets the raw files from
+  `files/<documentId>` in R2. It replays them with the SDK at the tag
+  of `sdkVersion`, with the same `textReading`. The same bytes, code
+  and values give the same text. So the replay gives the text that the
+  pipeline held, and its sections. The job applies `readSectionFaults`
+  with `limits` to that replay. When the faults are not those of the
+  list, the reading values differ, and the job stops with that
+  message.
+- **The bundle is kept in GitHub.** The `fetch` job saves the bundle
+  folder of section 7.1, without the raw files, as a workflow artifact
+  named `bundle-<runId>`. GitHub keeps it for 30 days. The implement
+  workflow of section 8 downloads it, with the permission
+  `actions: read`. The raw files stay in R2, and each job that needs
+  them gets them there.
 
-How the step chooses the documents, among the papers whose rows this
-run saves:
+How the step chooses the documents, among the papers that this run
+checked:
 
 - **Target documents.** At most `improve.mostBundleDocuments`, 40 to
   start. The step takes documents for each check in `startChecks`, in
   turn, so each check has examples. It spreads them over the sources,
   so one council does not fill the bundle. The order is fixed by the
-  document id, so two runs on the same rows choose the same documents.
-- **Section copies.** At most `improve.mostBundleSections`, 200 to
+  document id, so two runs on the same papers choose the same
+  documents.
+- **Faults in the list.** At most `improve.mostBundleFaults`, 200 to
   start.
 - **Control documents.** `improve.controlDocuments` papers of the same
   run that have no fault, 100 to start, chosen by document id.
@@ -667,6 +659,9 @@ run saves:
   checked and counted, but it is not a target or a control. The replay
   runs no OCR, so it cannot make that paper's "before" result. See
   decision 6.
+- **The size of the list.** The list must fit the inputs of one start
+  call, see section 6.5. When it is too long, the step takes fewer
+  control documents first, then fewer target documents.
 
 ### 6.5 The start rule and the start call
 
@@ -683,8 +678,14 @@ The start call is one request to the GitHub REST API:
 
 ```
 POST /repos/govbasedev/parser-sdk/actions/workflows/improve-propose.yml/dispatches
-{ "ref": "main", "inputs": { "run_id": "20261126T020412Z-k3v9qa" } }
+{ "ref": "main", "inputs": { "run_id": "20261126T020412Z-k3v9qa", "bundle": "<the list of section 6.4, as JSON text>" } }
 ```
+
+- GitHub allows 25 inputs in one start call. Other pages say that the
+  inputs together hold at most 65,535 characters. GitHub's own page
+  does not say it, so check it when this is built. 40 target documents
+  and 100 control documents need about 40,000 characters, by Claude's
+  estimate. Section 18.3 lists the pages.
 
 - The token is a new secret of the pipeline,
   `secrets.improve.startToken`. It is a fine-grained GitHub token for
@@ -708,13 +709,17 @@ steps:
   end time. Such a run can still write a text after this run checked
   it. The content step has the same rule. The step ends with
   `StepNotReady`.
-- `Improve save failed: <documentId>: <reason>`: the rows of one paper
-  were not saved. The paper stays due, and the next run checks it
-  again.
+- `Improve text failed: <documentId>: <reason>`: the text of one paper
+  could not be read. The step does not check that paper in this run.
+  As a paper that the cap leaves, it is checked again when it gets a
+  new text.
 - `Improve start failed: <status>: <reason>`: GitHub did not take the
-  start call. The rows stay saved. This run's bundle does not reach
-  the agent. A parser fault shows again in the new documents of the
-  next run, so little is lost.
+  start call. This run's list does not reach the agent. A parser fault
+  shows again in the new documents of the next run, so little is
+  lost.
+
+These failures do not hold back the end of the run. Only a run that
+dies saves no end.
 
 ### 6.7 Code shape
 
@@ -724,17 +729,16 @@ Following the pipeline's `AGENTS.md`:
 | --- | --- |
 | `src/domain/buildImproveStep/` | The step: the due rule, the choice of documents, the start rule. It yields `ParseStoreReader`, `OcrStoreReader`, `ListStoreReader`, `ImproveStoreReader`, `ImproveStoreWriter` and `AgentStarter`. |
 | `src/domain/buildPaperText/` | New. The rule that puts the words of each scanned page under its image line. It moves out of `buildContentStep`, so the content step and the improve step share it. |
-| `src/infrastructure/createImproveStore/` | `ImproveStoreReader` and `ImproveStoreWriter`. It reads and saves the two tables through `RowSaver`, and saves the bundle files through `FileBucket`. |
-| `src/infrastructure/createAgentStarter/` | The `AgentStarter` tag. It sends the start call. A test runs it against a real local server. |
-| `src/infrastructure/createListStore/` | `saveRunStart` and `saveSchema` also make the two new tables. |
+| `src/infrastructure/createImproveStore/` | `ImproveStoreReader` and `ImproveStoreWriter`: the run rows of the step, the newest improve run with an end time, and the review ids. It yields `SqlDatabase` for the run rows only, as `createContentStore` does. It yields no `FileBucket`. |
+| `src/infrastructure/createAgentStarter/` | The `AgentStarter` tag. It sends the start call with the list of section 6.4. A test runs it against a real local server. |
 | `src/infrastructure/createPipelineConfig/` | `improve` joins `RunStepSchema`. A new `improve` part, and `secrets.improve.startToken`. |
 | `src/infrastructure/createRunContext/` | A run id for `improve`. |
 | `index.ts` | `buildImproveStep` at the end of `allSteps`, and the two new layers. |
 | `package.json`, `tools/cloud/` | `dev:step:improve`, `cloud:step:improve`, and `improve` at the end of `runChain.sh`. |
-| `tools/stores/readRunReport.mjs` | The counts of the two tables and the newest improve run. |
-| `grafana/` | A board `pipeline-improve.json`, and an alarm for a start call that fails in three runs in a row. |
+| `tools/stores/readRunReport.mjs` | The newest improve run. |
+| `grafana/` | A board `pipeline-improve.json`, with the fault rate of each SDK version (section 5.4), and an alarm for a start call that fails in three runs in a row. |
 | `test/` | A test for each new maker at the mirrored path, with coverage of 100%. |
-| `README.md`, `AGENTS.md` | Six steps. The new store. `createImproveStore` joins the makers that may yield `SqlDatabase` and `FileBucket`. |
+| `README.md`, `AGENTS.md` | Six steps. The improve store is the run rows of the step, as the content store. `createImproveStore` joins the makers that may yield `SqlDatabase`. |
 
 Section 10.10 lists the code of the review.
 
@@ -751,8 +755,7 @@ The new part, in both committed files:
 
 ```yaml
 improve:
-  saveGapInMs: 1000
-  mostSavedRows: 20000
+  mostCheckedPapers: 5000
   limits:
     stackLeastHeadings: 3
     repeatLeastCopies: 3
@@ -765,18 +768,151 @@ improve:
   leastFaults: 20
   leastFaultDocuments: 5
   mostBundleDocuments: 40
-  mostBundleSections: 200
+  mostBundleFaults: 200
   controlDocuments: 100
   startUrl: https://api.github.com/repos/govbasedev/parser-sdk/actions/workflows/improve-propose.yml/dispatches
   startRef: main
 ```
 
-`mostSavedRows` caps the rows of one run. The first run on a full
-database checks every paper, and D1 counts each row written. The step
-reads no more texts when the rows of the run reach the cap. The papers
-that a run does not save stay due.
+`mostCheckedPapers` caps the papers of one run, as section 4.1 says.
+The first run finds every paper due, about 89,000 today, and checks
+the 5,000 with the newest text. Each paper is one or two reads of R2.
+The value is a first guess, for the owner to change.
 
 The review adds the part `improve.review`. Section 10.11 has it.
+
+### 6.9 Other places for the data
+
+This design keeps no data of the step in D1 or R2 (section 6.3). The
+cost is that no list of the faults of all papers exists. Three other
+places keep that list. They are for the owner to choose, see decision
+26.
+
+Each of the three keeps the same data:
+
+- **A check row** for each paper that the step checked: the document
+  id, the improve run that checked it, the parse run and the scan run
+  of the text that it checked, the SDK version, and the count of
+  sections.
+- **A fault row** for each failed check of the current text of each
+  paper: the document id, the position and the check. A new check of
+  the paper replaces its fault rows. When a new SDK fixes a fault, its
+  row goes.
+- **A copy of each failed section**, in R2 at
+  `improve/<runId>/sections/<documentId>/<position>.md`, beside
+  `improve/<runId>/bundle.json`. A lifecycle rule on the bucket deletes
+  them after 30 days. In each of the three, the bundle of section 6.4
+  can take the place of these files.
+
+With this data:
+
+- A paper is due when it has no check row, or when its parse run or
+  its current scan run is not the one in its check row. A paper that a
+  run does not reach stays due, so no cap leaves a paper unchecked.
+- One query gives the faults of all papers for each SDK version. The
+  fault rate divides them by the sum of `section_count`.
+- A review issue expires when the run in its record is not the run of
+  the check row of its paper.
+
+```sql
+CREATE TABLE IF NOT EXISTS paper_checks (
+  files_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  parse_run_id TEXT NOT NULL,
+  scan_run_id TEXT NOT NULL,
+  sdk_version TEXT NOT NULL,
+  section_count INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS section_faults (
+  files_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  check_id TEXT NOT NULL,
+  PRIMARY KEY (files_id, position, check_id)
+);
+
+SELECT c.sdk_version, f.check_id, COUNT(*) AS faults
+FROM section_faults f
+JOIN paper_checks c ON c.files_id = f.files_id
+GROUP BY c.sdk_version, f.check_id
+ORDER BY c.sdk_version, f.check_id;
+```
+
+#### Place 1: the Govbase database and R2
+
+- The two tables are in the Govbase database. There they can have
+  foreign keys: `files_id` to `files (requests_id)`, and `run_id` and
+  `parse_run_id` to `runs (id)`.
+- The list run makes them with the other tables, as it does for every
+  table.
+- For each paper, one call saves its check row, a delete of its old
+  fault rows, and its new fault rows, through `RowSaver`.
+- Pipeline rules that change: a table of a store with files has the
+  name of its folder, and these two do not have the name `improve`. No
+  step keeps a history in a bucket, and the section copies are a
+  history.
+
+#### Place 2: a second D1 database
+
+- The owner makes a second D1 database, such as `govbase-improve`. It
+  holds the two tables. The Govbase database does not change.
+- A table cannot point at a table of another database. So the two
+  tables have no foreign key.
+- Two new config values: the id of the new database, and the path of a
+  second local SQLite file for `d1.store: file`. A second
+  `SqlDatabase` layer, that only `createImproveStore` yields.
+- `createImproveStore` makes its two tables at the start of each run,
+  because the list run makes only the tables of the Govbase database.
+  A store that makes its own tables is a new kind for the pipeline.
+- The limit of 1,200 calls in five minutes is a limit of the
+  Cloudflare API for the user, not for each database. So the new
+  database shares it with the pipeline and the tools.
+- The owner can delete the whole store by deleting one database.
+
+#### Place 3: R2 only
+
+- No table. The check row and the faults of one paper are one file,
+  `improve/papers/<documentId>.json`:
+
+```json
+{
+  "runId": "20261126T020412Z-k3v9qa",
+  "parseRunId": "20261125T020301Z-p2m8xd",
+  "scanRunId": "",
+  "sdkVersion": "0.23.0",
+  "sectionCount": 48,
+  "faults": [{ "position": 1, "checkId": "stack" }]
+}
+```
+
+- The values in this example are made up.
+- A new check of the paper writes over its file. The key holds no
+  version, as the rule for file keys says. One write holds the check
+  and the faults of one paper, so a paper is never half saved.
+- To find the due papers, the step reads the file of every paper in
+  each run: about 89,000 reads today. A list of the bucket gives the
+  papers that have a file, but not what is in each file. R2 counts
+  each read, and the count grows with the papers.
+- No SQL. The query above becomes a store tool,
+  `bun run store:read-improve-report`, that reads every file.
+- Pipeline rule that changes: no step keeps a record in a bucket, and
+  these files are records.
+
+#### The four side by side
+
+| | This design | 1. Govbase database and R2 | 2. Second D1 database | 3. R2 only |
+| --- | --- | --- | --- | --- |
+| New tables in D1 | None | 2, in the Govbase database | 2, in a new database | None |
+| New files in R2 | None | The section copies | The section copies | One file for each paper, and the section copies |
+| The faults of all papers | Not kept | Kept | Kept | Kept |
+| A paper that the cap leaves | Checked only after a new text | Stays due | Stays due | Stays due |
+| "Did the last release help?" | A chart in Grafana, for the time of its plan | One SQL query | One SQL query, in the new database | A store tool that reads every file |
+| To find the due papers | Reads the run rows | Reads the check rows | Reads the check rows | Reads one file for each paper |
+| Pipeline rules that change | The list of makers that yield `SqlDatabase` | The lists of store makers, the folder name of a table, and a history in a bucket | The lists of store makers, a history in a bucket, and a store that makes its own tables | The lists of store makers, and a record in a bucket |
+| New set-up for the owner | None | None | Make the database, and add its id | None |
+
+With the bundle of section 6.4 in place of the section copies, places
+1, 2 and 3 add no history in a bucket.
 
 ## 7. Part C: the proposal
 
@@ -803,7 +939,7 @@ The agent gets one folder:
 | --- | --- |
 | The repository | `parser-sdk` at the base, with its dependencies installed. |
 | `bundle/bundle.json` | The list of section 6.4, with the work set only. |
-| `bundle/sections/` | The stored copy of each failed section. |
+| `bundle/sections/` | The text of each failed section, as the pipeline held it, from the replay at the pipeline's SDK version. |
 | `bundle/raw/<documentId>.body` and `.json` | The raw file of each work and control document, with its address and content type. |
 | `bundle/base/` | The base replay of each document: its markdown, its sections and its faults. |
 | `bundle/known-proposals.json` | The proposals that are open, and those the owner declined. |
@@ -838,9 +974,11 @@ sequenceDiagram
     participant Publish as publish job
     participant Owner as Owner
 
-    Step->>Fetch: workflow_dispatch with run_id
+    Step->>Fetch: workflow_dispatch with run_id and the list
     Fetch->>Fetch: count the open proposals, stop at the cap
-    Fetch->>R2: get bundle.json, the section copies and the raw files
+    Fetch->>R2: get the raw files
+    Fetch->>Fetch: replay on the pipeline's SDK version: the text the pipeline held
+    Fetch->>Fetch: save the bundle as a workflow artifact
     Fetch->>Fetch: replay on the base: the "before" result
     Fetch->>Fetch: drop the faults that the base fixes already
     Fetch->>Fetch: split the targets into a work set and a hold-out set
@@ -874,10 +1012,11 @@ Notes on the jobs:
   the SDK version that the pipeline runs. A fault that the base no
   longer gives is a fix that waits for a release. It is not sent to the
   agent. When too few faults are left, the workflow stops and says so.
-- **`fetch` checks the replay.** When `main` has no change to `src/`
-  after the pipeline's SDK version, the base replay must give the
-  headings that the pipeline stored. If it does not, the reading values
-  differ, and the workflow stops with that message.
+- **`fetch` makes the text that the pipeline held.** It replays the raw
+  files with the SDK at the tag of the pipeline's version. The faults
+  of that replay must be the faults of the list. If they are not, the
+  reading values differ, and the workflow stops with that message.
+  Section 6.4 has the details.
 - **`fetch` splits the targets.** About 70% go to the work set and 30%
   to the hold-out set, by document id.
 - **`fetch` passes over a large raw file.** The step lists more
@@ -1047,7 +1186,8 @@ sequenceDiagram
 - **The checks run on the PR.** A PR that a workflow opens with the
   workflow's own token does not start other workflows. So the `open-pr`
   job uses the token of a GitHub App, and `check.yml` runs on the PR.
-- **The evidence can be gone.** The bundle is deleted after 30 days.
+- **The evidence can be gone.** GitHub deletes the bundle artifact
+  after 30 days.
   For an older issue the workflow says that a new proposal is needed.
 - **The gate can also be a required check.** The same measure job can
   run on each PR that has the label `sdk-improvement`. It then also
@@ -1071,10 +1211,10 @@ After the owner merges a PR, the steps of today finish the loop:
    `bun run store:remove-document-rows -- <sdk version>`. The next
    parse runs parse them again from their stored bytes, and ask no
    council.
-3. **Check again.** A document with a new parse is due for the improve
-   step. Its fault rows are replaced. A fault that the release fixed is
-   gone.
-4. **See the gain.** The scorecard and the query of section 5.4 show
+3. **Check again.** A document with a new parse has a new text time,
+   so it is due for the improve step again. A fault that the release
+   fixed is not found again.
+4. **See the gain.** The scorecard and the chart of section 5.4 show
    the fault rate of the new version beside the old one. This is the
    real result, to compare with the numbers of the issue.
 5. **The next round.** The faults that are left, and the faults of
@@ -1168,8 +1308,7 @@ sequenceDiagram
 ### 10.2 Which sections go to a person
 
 A dubious section is a section with one fault or more. The step picks
-from the faults of the papers whose rows this run saved, as it does for
-the bundle.
+from the faults that this run found, as it does for the bundle.
 
 One pick is one fault: one check of one section. So each verdict is
 about one check, and the numbers of two checks do not mix.
@@ -1187,9 +1326,10 @@ The rules of the pick:
   most faults.
 - **Random inside a check.** The step puts the faults of a check in the
   order of their review id. That id is a hash of the document id, the
-  position, the check and the run. So the order has nothing to do with
-  the council, the document or the place in the document. The order is
-  fixed for a run, so a test can check the pick.
+  position, the check, the parse run id and the scan run id. So the
+  order has nothing to do with the council, the document or the place
+  in the document. The order is fixed for a text, so a test can check
+  the pick.
 - **One fault for each document.** A run picks at most one fault of one
   document. So one paper with hundreds of map labels cannot fill the
   places.
@@ -1199,7 +1339,7 @@ The rules of the pick:
 ### 10.3 What the step does
 
 With `improve.review.mode: person`, a run does this work after its
-start call. It is step 10 of section 6.2.
+start call. It is step 7 of section 6.2.
 
 1. **Sign in.** The step signs in to Linear as the application
    `Govbase`, with the sign-in values that the content step uses. When
@@ -1209,18 +1349,19 @@ start call. It is step 10 of section 6.2.
    with their records, one time. It sets the metric of section 10.7.
    It logs a lost escalation for each issue with the status
    `Escalated` and no link to a GitHub issue, see section 10.9.
-3. **Expire.** An issue that waits expires when its paper was checked
-   again: the `runId` of its record is no longer the `run_id` of the
-   paper's check row. It expires too when its record is missing or
-   cannot be read, or when its paper has no check row. The step sets
-   its status to `Expired`. The issue shows a text that the store no
-   longer holds.
+3. **Expire.** An issue that waits expires when its paper has a new
+   text: the parse run of the paper, or its current scan run, is not
+   the one in its record. It expires too when its record is missing or
+   cannot be read, or when its paper is gone. This is the rule of the
+   content step. The step sets its status to `Expired`. The issue shows
+   a text that the store no longer holds.
 4. **Send.** The free places are `improve.review.mostWaitingReviews`
    less the issues that still wait. For each free place, the step makes
    the issue of a new pick with the status `Waiting`, and then saves
-   its record. Linear refuses a second issue with the same id, so no
-   fault gets two issues. When the record cannot be saved, the next run
-   expires the issue.
+   its record. Linear refuses a second issue with the same id. The id
+   comes from the text, so a later run that finds the same fault in
+   the same text makes no second issue. When the record cannot be
+   saved, the next run expires the issue.
 5. **Archive.** It archives each issue of the team that has the status
    `Confirmed`, `False alarm`, `Escalated` or `Expired`, when its last
    change is more than `linear.archiveAfterInDays` days old.
@@ -1287,7 +1428,7 @@ issue on the board:
 | `Confirmed` | A person | The fault is real. | A real fault |
 | `False alarm` | A person | The section is correct. The check was wrong. | A false alarm |
 | `Escalated` | A person | The fault is real, and it goes to GitHub. The person writes a comment first. | A real fault |
-| `Expired` | The step | The paper was checked again before a verdict. | Not counted |
+| `Expired` | The step | The paper got a new text before a verdict. | Not counted |
 
 - The newest status wins. A person can change a verdict, and can set
   an issue back to `Waiting`.
@@ -1302,7 +1443,7 @@ holds the whole trail of a review, in its issue:
 
 | Part of the trail | Where it is | Who writes it |
 | --- | --- | --- |
-| The fault | The record. Its metadata holds `documentId`, `position`, `checkId` and `runId`, the improve run that picked the fault. The address of the record is the address of the paper. | The step, when it makes the issue. |
+| The fault | The record. Its metadata holds `documentId`, `position`, `checkId`, `runId`, the improve run that picked the fault, and `parseRunId` and `scanRunId`, the runs of the text that it checked. The address of the record is the address of the paper. | The step, when it makes the issue. |
 | The verdict | The status of the issue. | A person. The step sets only `Waiting` and `Expired`. The receiver sets `Waiting` again after an escalation that it refused or that failed. |
 | The words of the person | The comments of the issue. | A person. The receiver adds a comment when it refuses an escalation, or when an escalation fails. |
 | The GitHub issue | A second attachment, with the title `GitHub issue` and the address of the GitHub issue. | The receiver, on an escalation (section 10.6). |
@@ -1310,9 +1451,8 @@ holds the whole trail of a review, in its issue:
 - **The issue id is the review id** of section 10.2, in UUID form.
   Only `createImproveStore` makes it, because domain code names no host
   runtime. The content store makes its issue ids the same way.
-- **The trail stays when the fault row goes.** A new parse replaces the
-  fault rows of a paper (section 6.3). A verdict is about the check, so
-  it keeps its value.
+- **The trail stays after a new parse.** The issue expires if it still
+  waits, but a verdict keeps its value, because it is about the check.
 - **Linear is the only place that keeps a verdict.** No program keeps
   a copy, so no copy can be out of date.
 - An archived issue keeps its record and its attachments. The report
@@ -1460,8 +1600,8 @@ The step logs a failure and counts it, as in section 6.6:
 
 - `Improve board failed: <what>: <reason>`: Linear did not answer, or
   it refused a request. The step expires nothing and sends nothing in
-  that run. The check rows, the bundle and the start call come before
-  the review work, so they are not touched.
+  that run. The checks and the start call come before the review work,
+  so they are not touched.
 - `Improve escalation lost: <issue id>`: an issue has the status
   `Escalated` and no `GitHub issue` attachment when the step reads it.
   The receiver did not finish the escalation. A person sets the issue
@@ -1829,8 +1969,8 @@ App needs more code in the receiver. See decision 21.
 
 ### 12.2 Documents are not trusted
 
-The raw files and the section copies are text that councils and their
-suppliers wrote. A document can hold a prompt injection. The design
+The raw files and the text of the sections are text that councils and
+their suppliers wrote. A document can hold a prompt injection. The design
 limits what such text can do:
 
 - The job that holds the agent has no token that can write to GitHub,
@@ -1892,10 +2032,11 @@ These numbers are rough. Measure them in the first runs.
 
 | Item | Size | Cost |
 | --- | --- | --- |
-| The step, D1 reads | The rows of `documents`, `scans` and `paper_checks`, and the links, in each run. | Inside the paid plan of today. |
-| The step, D1 writes | One row for each due paper, and one for each fault. | Inside the paid plan. `mostSavedRows` caps a run. |
-| The step, R2 | One or two reads for each due paper: its document file, and its scan file when the scan is current. The first run reads every paper. A run with a bundle reads its target documents again, and makes up to 201 writes. | Inside the R2 plan of today. |
-| Runner minutes | About 60 to 90 minutes for a run that starts the agent. A few minutes for a run that stops at a cap. | $0.006 for a Linux minute, on GitHub's price page of 25 November 2026. So about $0.36 to $0.54 for a run, after the minutes that the plan includes. |
+| The step, D1 reads | The rows of `documents`, `scans` and `runs`, and the links, in each run. | Inside the paid plan of today. |
+| The step, D1 writes | The row of the run: its start and its end. | Inside the paid plan. |
+| The step, R2 | One or two reads for each due paper: its document file, and its scan file when the scan is current. `mostCheckedPapers` caps a run. No write. | Inside the R2 plan of today. |
+| The bundle artifact | The bundle of each run that starts the agent, without the raw files: JSON and markdown. GitHub keeps it for 30 days. | It counts against the Actions storage of the GitHub plan. Small. |
+| Runner minutes | About 60 to 90 minutes for a run that starts the agent. This includes the replay at the pipeline's SDK version. A few minutes for a run that stops at a cap. | $0.006 for a Linux minute, on GitHub's price page of 25 November 2026. So about $0.36 to $0.54 for a run, after the minutes that the plan includes. |
 | The agent | One session of up to 45 minutes for a run. | About $5 to $12 for a run, by model. See section 11.6. |
 | The review, Linear | At most 20 new issues for a run, and a read of the issues that wait. | No price for a second team. The Free plan allows 2 teams and 250 issues. The Basic plan allows 5 teams and has no issue limit, at $10 for each user each month, billed for a year. From Linear's pricing page of 11 December 2026. |
 | The review, the receiver | One message for each change of an issue. Some requests more for an escalation. | Inside the Cloudflare plan of today. |
@@ -1920,11 +2061,10 @@ Words used in this section: none.
 | Rule | Where it is | What this design does |
 | --- | --- | --- |
 | No parsing code in the pipeline. | Pipeline `AGENTS.md` | The checks are an SDK function. The step only calls it. |
-| The owner chooses every table and column. | Pipeline `AGENTS.md` | The two tables are a proposal. See decision 2. |
-| Every step owns its rows and its files, so no row and no file has two writers. | Pipeline `AGENTS.md` and `README.md` | The step owns its two tables and its files. The review adds no table and no file: Linear holds its trail, as for the content step. See decision 17. |
-| Each table of a store that has files has the name of its folder. | Pipeline `AGENTS.md` | The store has its files under `improve/`, and its tables are `paper_checks` and `section_faults`. The rule text changes with the code. See decision 2. |
-| No step keeps a history in a bucket. | Pipeline `AGENTS.md` | The bundle files need the owner's yes. See decision 3. |
-| Only five store makers yield `SqlDatabase`, and only three yield `FileBucket`. | Pipeline `AGENTS.md` | `createImproveStore` is a sixth and a fourth. The rule text changes with the code. |
+| The owner chooses every table and column. | Pipeline `AGENTS.md` | The design adds no table. Section 6.9 has places with tables. See decision 26. |
+| Every step owns its rows and its files, so no row and no file has two writers. | Pipeline `AGENTS.md` and `README.md` | The step owns its run rows, and it has no other row and no file. GitHub holds the bundle, and Linear holds the trail of the review, as for the content step. See decisions 2 and 17. |
+| No step keeps a record, a history or a snapshot in a bucket. | Pipeline `AGENTS.md` | The step writes nothing to a bucket. |
+| Only five store makers yield `SqlDatabase`, and only three yield `FileBucket`. | Pipeline `AGENTS.md` | `createImproveStore` is a sixth that yields `SqlDatabase`, for its run rows only, as `createContentStore`. It yields no `FileBucket`. The rule text changes with the code. |
 | Each step has one kind of run. | Pipeline `AGENTS.md` | The step has one kind. An empty `startChecks` list is data, not a run mode. `improve.review.mode` is a value of the same kind as `content.sectionGate.mode`. |
 | The receiver sends no request, and it keeps nothing. | `content-workers` `AGENTS.md` | The review adds requests to Linear and to GitHub, after the answer. The receiver still keeps nothing: it saves the link of a GitHub issue in Linear. The rule text on requests changes with the code. See decisions 21 and 22. |
 | An agent never sends a request to Linear or to the Cloudflare API. | `content-workers` `AGENTS.md` | The owner does the set-up of section 10.12. |
@@ -1932,7 +2072,7 @@ Words used in this section: none.
 | One `README.md` in each app, and no other documentation. | Workspace `AGENTS.md`, rule 8 | The prompt is not a markdown file. See decision 12. Both READMEs get the new parts. |
 | An agent adds no comments to code. | Workspace `AGENTS.md`, rule 9 | The prompt says so. |
 | An agent uses the `reviewer` agent after a code change. | Workspace `AGENTS.md`, rule 11 | The reviewer's file is in the workspace repository. A cloud agent with access to `parser-sdk` only cannot read it. See decision 13. |
-| No backwards compatibility. | Workspace `AGENTS.md`, rule 12 | The prompt says so. This design adds a step, two tables and new files. It removes nothing, so nothing stops working. `createReviewBoard` gets its team from the step that starts it, and the scan rule moves from `buildContentStep` to `buildPaperText`. The content step changes in the same change. |
+| No backwards compatibility. | Workspace `AGENTS.md`, rule 12 | The prompt says so. This design adds a step, with no table and no file. It removes nothing, so nothing stops working. `createReviewBoard` gets its team from the step that starts it, and the scan rule moves from `buildContentStep` to `buildPaperText`. The content step changes in the same change. |
 | A change to the markdown is a major release. | SDK `AGENTS.md` | The issue names the release level. |
 
 One more fact matters here. A cloud agent that works in `parser-sdk`
@@ -1973,8 +2113,8 @@ Words used in this section: none.
    The alarm of section 6.7 fires when the start call fails in three
    runs in a row.
 10. **All tasks and tools share one D1 call limit**, 1,200 calls in
-    five minutes. The step adds few calls, and they go through the row
-    saver with its own gap.
+    five minutes. The step adds few calls: the reads of each run, and
+    the start and the end of its run row.
 11. **The corpus grows.** Raw PDF files make the repository larger.
     The prompt asks for the smallest files that show the fault. A size
     limit for one entry is part of the path guard.
@@ -2001,6 +2141,21 @@ Words used in this section: none.
     teams share 250 issues. The content step makes up to
     `content.sectionGate.mostWaitingSections` issues in a run, 3 in
     both committed files, and the review up to 20.
+18. **The step keeps no list of all faults.** Each run knows only the
+    faults of the papers that it checked. A paper that the cap leaves
+    is not checked until it gets a new text, so the first run checks a
+    sample of the papers of today. Section 6.9 has places that keep
+    every fault.
+19. **The numbers live in Grafana.** Grafana keeps a metric only for
+    the time of its plan. An answer to "did the last release help?"
+    about an older time needs a longer plan.
+20. **The list for the agent has a size limit.** It must fit the inputs
+    of one start call. The limit of 65,535 characters is not confirmed
+    on a page of GitHub. The step takes fewer documents to fit.
+21. **The text of the agent is a replay.** The `fetch` job makes the
+    text that the pipeline held with a replay at the pipeline's SDK
+    version. When the replay differs from the pipeline, the job stops,
+    and that run's list does not reach the agent.
 
 ## 16. Order of work
 
@@ -2010,9 +2165,10 @@ Words used in this section: none.
    tests. `improve:replay` and `improve:measure`. A `check.yml`
    workflow that runs `make check` on each PR and each push to `main`.
    Fix what differs on a Linux runner. A minor release.
-2. **Pipeline: the step, report only.** The two tables, the store, the
-   config with an empty `startChecks`, the metrics, the scripts. Run
-   it for some days and read the scorecard.
+2. **Pipeline: the step, report only.** The store of run rows, the
+   config with an empty `startChecks`, the metrics, the chart of
+   section 5.4, the scripts. Run it for some days and read the
+   scorecard.
 3. **The review.** The team in Linear, the review work of the step
    with its records, the report tool, and the new address of the
    receiver. First with the three verdict statuses only. Then the
@@ -2040,8 +2196,8 @@ Words used in this section: none.
 | # | Decision | Proposal |
 | --- | --- | --- |
 | 1 | The name of the step, and its place in the chain. | `improve`, as the last step. |
-| 2 | The two tables, `paper_checks` and `section_faults`, and their columns. The pipeline rule asks that a table of a store with files has the name of its folder, here `improve`. | As in section 6.3, with `section_count` for the fault rate of section 5.4. One folder name cannot name two tables, so the rule changes to allow these names. |
-| 3 | Bundle files under `improve/<runId>/` in R2, deleted after 30 days. This is a new kind of file for the pipeline. | Yes. The issue needs a stable copy of the stored text. |
+| 2 | The store of the step. | Its run rows in `runs`, and nothing more, as the content store. No table and no file. See section 6.3. |
+| 3 | The bundle. | A list in the start call, and a workflow artifact that GitHub keeps for 30 days. The `fetch` job makes the text of each failed section with a replay at the pipeline's SDK version, so the step copies no text. See section 6.4. |
 | 4 | The seven checks, their first benchmarks, and the first `startChecks` list. | As in sections 5.1 and 5.3, after the owner's sample. |
 | 5 | Check papers only, or meeting pages too. | Papers only, as the MCP server. |
 | 6 | Papers with scanned pages. | Check and count them. Do not send them to the agent yet. A scanned page has no heading today, and that is its own piece of work. |
@@ -2064,6 +2220,7 @@ Words used in this section: none.
 | 23 | What the loop does with an escalated issue. | In the first build: nothing. The owner reads it as any issue. Later: the `fetch` job gives the open escalated issues to the agent, see section 10.8. |
 | 24 | Set-up of the review that only the owner can do: the team, the webhook, the label, the token and the Worker secrets. | The owner does the steps of section 10.12 when step 3 of section 16 needs them. |
 | 25 | Aim 2 today. No tool gives an agent a paper by its sections: `get_paper` gives a paper in pages of about 500 words, and the content step judges a whole paper as one section. | Keep aim 2 and its three checks. They find headings that the SDK missed, and labels that it read as headings, so they serve aim 1 too. A later tool that gives a paper by its sections gets the gain at once. |
+| 26 | Where the data of the step lives: run rows only, with GitHub, Linear and Grafana (section 6.3), or one of the three places of section 6.9 that keep the faults of all papers. | Run rows only. It adds no table and no file, changes no rule for the data, and has the shape of the content step. Choose a place of section 6.9 when a list of the faults of all papers, or one SQL query for "did the last release help?", is needed. |
 
 ## 18. How the numbers were made
 
@@ -2177,6 +2334,18 @@ What the content step does in Linear is from the **Content** section of
 the pipeline README. The limit of 65,536 characters for the body of a
 GitHub issue is from Claude's memory, not from a page.
 
+### 18.3 Pages read for section 6.5
+
+Claude read the result of one web search on 12 December 2026:
+
+- <https://github.blog/changelog/2025-12-04-actions-workflow-dispatch-workflows-now-support-25-inputs/>
+- <https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow>
+
+They give the limit of 25 inputs for one start call. The limit of
+65,535 characters for all inputs together is from pages that are not
+GitHub's. The 14 days that Grafana's Free plan keeps a metric is from
+Claude's memory, not from a page.
+
 ## 19. The prompt for the agent job (draft)
 
 Words used in this section: none.
@@ -2199,7 +2368,8 @@ section is very long, and no label becomes a section.
 WHAT YOU HAVE
 - bundle/bundle.json: the faults that the pipeline found in new
   documents, the limit of each check, and the reading values.
-- bundle/sections/: the stored text of each failed section.
+- bundle/sections/: the text of each failed section, as the pipeline
+  held it.
 - bundle/raw/: the raw file of each document, with its address and
   content type.
 - bundle/base/: what the SDK on main gives for each document today.
