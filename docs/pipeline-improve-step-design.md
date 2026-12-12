@@ -204,11 +204,11 @@ for each document, not for each row:
 In full, a paper is due when one of these is true:
 
 - It has no check row.
-- Its `parses.ok_run_id` is not the `parse_run_id` of its check row.
+- Its `documents.ok_run_id` is not the `parse_run_id` of its check row.
 - It has a current scan, and that scan's `ok_run_id` is not the
   `scan_run_id` of its check row. A scan is current when
   `scans.ok_run_id` is not empty and `scans.sdk_version` equals
-  `parses.sdk_version`.
+  `documents.sdk_version`.
 
 The rule is code in the step, as every due rule of the pipeline is.
 
@@ -239,16 +239,16 @@ out the test that a document is a paper:
 SELECT s.files_id, s.position, s.heading,
   COALESCE(ss.word_count, s.word_count) AS word_count
 FROM sections s
-JOIN parses p ON p.files_id = s.files_id
+JOIN documents d ON d.files_id = s.files_id
 LEFT JOIN scans sc ON sc.files_id = s.files_id
   AND sc.ok_run_id IS NOT NULL
-  AND sc.sdk_version = p.sdk_version
+  AND sc.sdk_version = d.sdk_version
 LEFT JOIN scan_sections ss ON ss.files_id = sc.files_id
   AND ss.position = s.position
 LEFT JOIN paper_checks c ON c.files_id = s.files_id
-WHERE p.ok_run_id IS NOT NULL
+WHERE d.ok_run_id IS NOT NULL
   AND (c.files_id IS NULL
-    OR c.parse_run_id != p.ok_run_id
+    OR c.parse_run_id != d.ok_run_id
     OR c.scan_run_id != COALESCE(sc.ok_run_id, ''))
 ORDER BY s.files_id, s.position
 ```
@@ -436,13 +436,13 @@ D1 also answers the main question of the loop, "did the last release
 help?", at any time:
 
 ```sql
-SELECT p.sdk_version, f.check_id, COUNT(*) AS faults
+SELECT d.sdk_version, f.check_id, COUNT(*) AS faults
 FROM section_faults f
 JOIN paper_checks c ON c.files_id = f.files_id
-JOIN parses p ON p.files_id = f.files_id
-  AND p.ok_run_id = c.parse_run_id
-GROUP BY p.sdk_version, f.check_id
-ORDER BY p.sdk_version, f.check_id
+JOIN documents d ON d.files_id = f.files_id
+  AND d.ok_run_id = c.parse_run_id
+GROUP BY d.sdk_version, f.check_id
+ORDER BY d.sdk_version, f.check_id
 ```
 
 The fault rate of a version is its faults divided by the sections of
@@ -552,7 +552,7 @@ CREATE TABLE IF NOT EXISTS section_faults (
 
 | Table | One row is | Columns |
 | --- | --- | --- |
-| `paper_checks` | A paper that the step checked. | `files_id`, the document id. `run_id`, the improve run that checked it. `parse_run_id`, the paper's `parses.ok_run_id` at that time. `scan_run_id`, the `ok_run_id` of its current scan at that time, or an empty text. |
+| `paper_checks` | A paper that the step checked. | `files_id`, the document id. `run_id`, the improve run that checked it. `parse_run_id`, the paper's `documents.ok_run_id` at that time. `scan_run_id`, the `ok_run_id` of its current scan at that time, or an empty text. |
 | `section_faults` | One failed check of one section. | `files_id` and `position`, the section as in `sections`. `check_id`, such as `stack`. |
 
 - A paper with no fault has a `paper_checks` row and no
@@ -649,7 +649,7 @@ run saves:
   start.
 - **Control documents.** `improve.controlDocuments` papers of the same
   run that have no fault, 100 to start, chosen by document id.
-- **Scanned documents.** A paper with `parses.scan_pages` above 0 is
+- **Scanned documents.** A paper with `documents.scan_pages` above 0 is
   checked and counted, but it is not a target or a control. The replay
   runs no OCR, so it cannot make that paper's "before" result. See
   decision 6.
@@ -1850,7 +1850,7 @@ any place:
   link, as in the issues of the content step: nothing asks for it until
   a person clicks it.
 - The workflows read R2 and GitHub. The raw files come from
-  `bytes/<documentId>` in R2.
+  `files/<documentId>` in R2.
 - The replay and the measure script need no network.
 - The prompt forbids the agent to open an address from a document.
 - The workflow also limits the network of the agent job where it can.
