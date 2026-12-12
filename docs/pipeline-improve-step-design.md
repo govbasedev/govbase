@@ -97,7 +97,7 @@ Words used in this section:
   agent. The agent can be replaced. The harness stays.
 - **Review**: one fault that the step sent to a person, as one issue
   in Linear.
-- **Receiver**: the app `content-workers`. Linear tells it when a
+- **Receiver**: the app `pipeline-workers`. Linear tells it when a
   person changes an issue.
 
 The loop has six parts. Each part can be built and turned on alone.
@@ -1461,7 +1461,7 @@ holds the whole trail of a review, in its issue:
 
 ### 10.6 The receiver and the escalation
 
-The receiver is the app `content-workers`. Today it has one address,
+The receiver is the app `pipeline-workers`. Today it has one address,
 `POST /linear`, for the webhook of the team `Content`. The review adds
 a second address, `POST /linear/improve`. The team `Improve` gets its
 own webhook in Linear, with this address and its own signing secret. So
@@ -1634,7 +1634,7 @@ In the pipeline:
 | `test/` | A test for each new maker at the mirrored path, with coverage of 100%. |
 | `README.md`, `AGENTS.md` | The review and its trail in Linear. |
 
-In `content-workers`:
+In `pipeline-workers`:
 
 | Place | Change |
 | --- | --- |
@@ -1702,7 +1702,7 @@ owner adds each secret. So the owner does these steps:
 4. **Linear: the webhook.** After the receiver is deployed: one webhook
    for the team `Improve` only, with the data change event Issues. Its
    address is
-   `https://govbase-content-workers.<subdomain>.workers.dev/linear/improve`.
+   `https://govbase-pipeline-workers.<subdomain>.workers.dev/linear/improve`.
    Its signing secret is the Worker secret
    `LINEAR_IMPROVE_WEBHOOK_SECRET`.
 5. **The pipeline config.** `improve.review.mode: person`.
@@ -1953,9 +1953,9 @@ Words used in this section:
 | The agent's key | The `agent` job | `parser-sdk` Actions secrets | Calls to the agent's model. |
 | GitHub App key | The `open-pr` job | `parser-sdk` Actions secrets | Push a branch and open a PR in `parser-sdk`. |
 | `secrets.linear.clientId`, `secrets.linear.clientSecret` | The improve step, for the review | The pipeline's config secret. They are there today, for the content step. | Read and write issues in Linear, as the application `Govbase`. |
-| `LINEAR_IMPROVE_WEBHOOK_SECRET` | The receiver | Worker secret of `content-workers` | None. It proves that a message is from Linear. |
-| `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | The receiver, for an escalation | Worker secrets of `content-workers` | Read and write issues in Linear, as the application `Govbase`. |
-| `GITHUB_ISSUE_TOKEN` | The receiver, for an escalation | Worker secret of `content-workers` | Read and write issues in `parser-sdk`. No code. |
+| `LINEAR_IMPROVE_WEBHOOK_SECRET` | The receiver | Worker secret of `pipeline-workers` | None. It proves that a message is from Linear. |
+| `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | The receiver, for an escalation | Worker secrets of `pipeline-workers` | Read and write issues in Linear, as the application `Govbase`. |
+| `GITHUB_ISSUE_TOKEN` | The receiver, for an escalation | Worker secret of `pipeline-workers` | Read and write issues in `parser-sdk`. No code. |
 
 The owner adds each secret. No agent adds or changes one. The
 workflows hold no D1 token and no pipeline secret.
@@ -2066,8 +2066,8 @@ Words used in this section: none.
 | No step keeps a record, a history or a snapshot in a bucket. | Pipeline `AGENTS.md` | The step writes nothing to a bucket. |
 | Only five store makers yield `SqlDatabase`, and only three yield `FileBucket`. | Pipeline `AGENTS.md` | `createImproveStore` is a sixth that yields `SqlDatabase`, for its run rows only, as `createContentStore`. It yields no `FileBucket`. The rule text changes with the code. |
 | Each step has one kind of run. | Pipeline `AGENTS.md` | The step has one kind. An empty `startChecks` list is data, not a run mode. `improve.review.mode` is a value of the same kind as `content.sectionGate.mode`. |
-| The receiver sends no request, and it keeps nothing. | `content-workers` `AGENTS.md` | The review adds requests to Linear and to GitHub, after the answer. The receiver still keeps nothing: it saves the link of a GitHub issue in Linear. The rule text on requests changes with the code. See decisions 21 and 22. |
-| An agent never sends a request to Linear or to the Cloudflare API. | `content-workers` `AGENTS.md` | The owner does the set-up of section 10.12. |
+| The receiver sends no request, and it keeps nothing. | `pipeline-workers` `AGENTS.md` | The review adds requests to Linear and to GitHub, after the answer. The receiver still keeps nothing: it saves the link of a GitHub issue in Linear. The rule text on requests changes with the code. See decisions 21 and 22. |
+| An agent never sends a request to Linear or to the Cloudflare API. | `pipeline-workers` `AGENTS.md` | The owner does the set-up of section 10.12. |
 | No request to a source from the local computer. | Workspace `.claude/AGENTS.md` | No part makes such a request. See section 12.3. |
 | One `README.md` in each app, and no other documentation. | Workspace `AGENTS.md`, rule 8 | The prompt is not a markdown file. See decision 12. Both READMEs get the new parts. |
 | An agent adds no comments to code. | Workspace `AGENTS.md`, rule 9 | The prompt says so. |
@@ -2216,7 +2216,7 @@ Words used in this section: none.
 | 19 | The new team in Linear: its name, its key and its statuses. | The team `Improve` with the key `IMP`, named for its step as `Content` is. The statuses `Waiting`, `Confirmed`, `False alarm`, `Escalated` and `Expired`. No label. |
 | 20 | How a person escalates. | The status `Escalated`, with a comment that says what is wrong. With no comment, the receiver sets the issue back to `Waiting` and says why. |
 | 21 | Which program makes the GitHub issue, when, and with which access. | The receiver, at once, so the person gets the address of the GitHub issue as a link on the issue in Linear. A fine-grained token for issues in `parser-sdk` only. A GitHub App is safer and needs more code, see section 12.1. |
-| 22 | Where the receiver of the new team runs. | In `content-workers`, at a second address with its own webhook and signing secret. The name of the app says content, and its job is the receiver of every human gate. |
+| 22 | Where the receiver of the new team runs. | In `pipeline-workers`, at a second address with its own webhook and signing secret. Its job is the receiver of every human gate of the pipeline. |
 | 23 | What the loop does with an escalated issue. | In the first build: nothing. The owner reads it as any issue. Later: the `fetch` job gives the open escalated issues to the agent, see section 10.8. |
 | 24 | Set-up of the review that only the owner can do: the team, the webhook, the label, the token and the Worker secrets. | The owner does the steps of section 10.12 when step 3 of section 16 needs them. |
 | 25 | Aim 2 today. No tool gives an agent a paper by its sections: `get_paper` gives a paper in pages of about 500 words, and the content step judges a whole paper as one section. | Keep aim 2 and its three checks. They find headings that the SDK missed, and labels that it read as headings, so they serve aim 1 too. A later tool that gives a paper by its sections gets the gain at once. |
@@ -2329,7 +2329,7 @@ limits: 5,000 requests each hour for an application.
 - <https://linear.app/developers/webhooks>
 - <https://linear.app/developers/rate-limiting>
 
-What the receiver does today is from the README of `content-workers`.
+What the receiver does today is from the README of `pipeline-workers`.
 What the content step does in Linear is from the **Content** section of
 the pipeline README. The limit of 65,536 characters for the body of a
 GitHub issue is from Claude's memory, not from a page.
