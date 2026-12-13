@@ -223,7 +223,7 @@ paper in a new pipeline table, `embeddings`:
 
 | Column | Holds |
 |---|---|
-| `files_id` | The paper ID. The primary key. |
+| `file_id` | The paper ID. The primary key. |
 | `hash` | The `documents.hash` that was embedded. |
 | `scan_run_id` | The `scans.ok_run_id` of the scan that was embedded, or an empty text when the scan was not current. |
 | `model` | The model and the dimensions, for example `@cf/google/embeddinggemma-2:256`. |
@@ -454,13 +454,13 @@ CREATE TABLE mcp_api_keys (
 );
 
 CREATE TABLE mcp_usage_monthly (
-  month          TEXT NOT NULL,              -- for example 2026-11
-  caller_id      TEXT NOT NULL,              -- '*' is the total for all callers
-  calls          INTEGER NOT NULL DEFAULT 0,
-  searches       INTEGER NOT NULL DEFAULT 0,
-  rows_read      INTEGER NOT NULL DEFAULT 0,
-  objects_served INTEGER NOT NULL DEFAULT 0,
-  object_bytes   INTEGER NOT NULL DEFAULT 0,
+  month               TEXT NOT NULL,         -- for example 2026-11
+  caller_id           TEXT NOT NULL,         -- '*' is the total for all callers
+  call_count          INTEGER NOT NULL DEFAULT 0,
+  search_count        INTEGER NOT NULL DEFAULT 0,
+  read_row_count      INTEGER NOT NULL DEFAULT 0,
+  served_object_count INTEGER NOT NULL DEFAULT 0,
+  object_byte_count   INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (month, caller_id)
 );
 
@@ -547,19 +547,19 @@ rows. So the server's budget is below the whole plan.
 - Before each tool call, read two rows of `mcp_usage_monthly` for the
   current month: the `'*'` row and the caller's row. Keep them in
   memory for 60 seconds.
-- If the `'*'` row has `rows_read >= MONTHLY_ROWS_READ_BUDGET`
+- If the `'*'` row has `read_row_count >= MONTHLY_ROWS_READ_BUDGET`
   (default 15,000,000,000): `get_paper` returns an error result with
   the text `Monthly read budget reached. get_paper is available again
   on the 1st of next month. The list tools still work.` The other
   tools still work.
-- If the caller's row has `rows_read >= CALLER_MONTHLY_ROWS_BUDGET`
+- If the caller's row has `read_row_count >= CALLER_MONTHLY_ROWS_BUDGET`
   (default 1,500,000,000): `get_paper` returns `You have reached your
   monthly read budget.`
-- If the `'*'` row has `searches >= MONTHLY_SEARCH_BUDGET` (default
+- If the `'*'` row has `search_count >= MONTHLY_SEARCH_BUDGET` (default
   1,000,000): `search_papers` returns `Monthly search budget reached.
   search_papers is available again on the 1st of next month. The list
   tools still work.`
-- If the caller's row has `searches >= CALLER_MONTHLY_SEARCH_BUDGET`
+- If the caller's row has `search_count >= CALLER_MONTHLY_SEARCH_BUDGET`
   (default 100,000): `search_papers` returns `You have reached your
   monthly search budget.`
 - The guard never blocks `request_tool`. It has its own caps (6.11).
@@ -572,7 +572,7 @@ shows the whole account. Check it each month after phase 4.
 After each call, add the numbers of the call to two rows of
 `mcp_usage_monthly` in one batch: the caller's row and the `'*'` row.
 Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
-1 to `searches`.
+1 to `search_count`.
 
 ### 6.11 `request_tool` moves to D1
 
@@ -770,6 +770,8 @@ Each app's `make check` must pass. Write tests for at least these.
   monthly cap.
 - Only `lib/budget.ts` and `lib/toolRequests.ts` hold a write
   statement.
+- No column of an `mcp_` table has a plural name, by the rule "Column
+  names" of the workspace `AGENTS.md`.
 
 ## 12. Done means
 
