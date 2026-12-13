@@ -7,7 +7,8 @@
   "permissions": {
     "deny": [
       "Read(/apps/pipeline/config/local/config.yaml)",
-      "Edit(/apps/pipeline/config/local/config.yaml)"
+      "Edit(/apps/pipeline/config/local/config.yaml)",
+      "Edit(**/.dev.vars)"
     ]
   },
   "sandbox": {
@@ -20,7 +21,10 @@
     },
     "filesystem": {
       "denyRead": ["apps/pipeline/config/local/config.yaml"],
-      "denyWrite": ["apps/pipeline/config/local/config.yaml"]
+      "denyWrite": [
+        "apps/pipeline/config/local/config.yaml",
+        "apps/mcp/.dev.vars"
+      ]
     }
   },
   "hooks": {

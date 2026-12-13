@@ -23,4 +23,19 @@ MSG
     exit 2 ;;
 esac
 
+named=$(printf '%s %s' "$path" "$command" | sed 's/\.dev\.vars\.example//g')
+
+case "$named" in
+  *.dev.vars*)
+    cat >&2 <<MSG
+Blocked: the following file is owner-managed:
+- .dev.vars, such as apps/mcp/.dev.vars
+
+It holds the secrets of a local server. Claude must not create, read,
+edit or delete this file, or name it in a command. The tests and wrangler
+read it themselves. If it needs a change, ask the owner to make it.
+MSG
+    exit 2 ;;
+esac
+
 exit 0
