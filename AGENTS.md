@@ -132,6 +132,24 @@ dashboards, alerts and messages. Write `govbase` where lowercase is
 needed, such as in a host name, a package name, a metric name, a label
 or a file path. Never write `GovBase` or any other spelling.
 
+## Column names
+
+Every column of every database table has a singular name. A column
+holds one value in each row, so its name names one thing.
+
+- Write `request_id`, not `requests_id`.
+- A column that counts things is `<thing>_count`, such as
+  `scan_page_count`, not `scan_pages`.
+- A column that holds one JSON object with many values still has a
+  singular name, such as `config`.
+- A unit at the end of a name, such as `_ms` in `ended_at_unix_ms`, is
+  not a plural.
+- The rule covers columns only, not table names.
+
+Each app that makes tables checks its columns with a test. In the
+pipeline, a test of the list store fails when a column has a plural
+name.
+
 ## Conventions every app follows
 
 - An `AGENTS.md` at the app root with that app's rules. No

@@ -1,9 +1,11 @@
-# Build prompt: Govbase MCP server
+# Govbase MCP server: the next changes
 
-Draft 3, 11 December 2026.
+Draft 4, 13 December 2026.
 
-You are going to build a public MCP server. It serves civic meeting
-papers to AI agents. Read all of this file before you write code.
+This file says what to build next in the Govbase MCP server,
+`apps/mcp`, and the pipeline work that it needs. It holds only work
+that is not built yet. The README of `apps/mcp` is the record of what
+is built and how it works. Read it first.
 
 When you report to me, use short sentences and plain words.
 
@@ -15,184 +17,432 @@ Words used in this file:
 - **D1**: the Cloudflare database. It is SQLite. Govbase has one,
   named `govbase`.
 - **R2**: the Cloudflare file store. Govbase has one bucket, named
-  `govbase`.
+  `govbase`, in the EU jurisdiction.
 - **Binding**: the name a Worker uses to reach a D1 database, an R2
   bucket, or another Cloudflare service.
 - **Pipeline**: the Govbase app in `apps/pipeline`. It lists, reads,
   parses and scans the papers. It writes the tables and the files that
-  this server reads.
+  the server reads.
 - **Paper**: a document that a meeting links to, other than the
   meeting page itself, with a finished parse.
-- **Document file**: the file in R2 that holds the whole text of one
-  paper, as markdown.
-- **Scan file**: the file in R2 that holds the words that OCR found on
-  the scanned pages of one paper.
-- **Page**: the part of the text of a paper that one `get_paper` call
-  returns, of about 500 words.
-- **Cursor**: an opaque text that a tool returns as `next_cursor`. The
-  agent sends it back to get the next page.
+- **Paper text**: the document file of a paper, with the words of each
+  scanned page after the image line of that page when the scan is
+  current. `src/lib/paperText.ts` of `apps/mcp` holds this rule and
+  the paper rule.
+- **Cursor**: an opaque text that a tool returns. The agent sends it
+  back to go on from that place.
 - **Offset**: a place in a file, counted in bytes from the start.
+- **Embedding**: a list of numbers that holds the meaning of a text.
+  Texts with a similar meaning get similar numbers.
+- **Embedding model**: the program that makes an embedding from a
+  text.
+- **Dimensions**: how many numbers an embedding has.
+- **Passage**: a part of the paper text of about 300 words. Each
+  passage gets one embedding.
+- **Vector record**: one passage in the vector index: its ID, its
+  embedding, and a few facts about it, the metadata.
+- **Vectorize**: the Cloudflare vector database. It finds the vector
+  records nearest to the embedding of a question.
+- **Workers AI**: the Cloudflare service that runs AI models. Here it
+  runs the embedding model.
+- **Meaning search**: a search that finds passages with a meaning near
+  the question, also when they use other words.
+- **Keyword search**: a search that finds the exact words of the
+  question.
 
 ---
 
-## 0. Before you write code
+## 1. What the server does today
 
-### 0.1 The decisions are made
+- A Cloudflare Worker, `govbase-mcp`. It is not deployed. The owner
+  runs it with `bun run dev`, against the live `govbase` database and
+  bucket.
+- Four read tools: `list_institutions`,
+  `list_meetings_by_institution`, `list_papers_by_meeting` and
+  `get_paper`. An agent finds a paper through the lists: institution,
+  then meeting, then paper. It reads the paper one page of about 500
+  words at a time, with a cursor.
+- `request_tool`: an agent asks the Govbase team for a new tool. The
+  requests are saved in a local KV store for now.
+- One usage event for each tool call. A deployed server sends it to
+  Workers Analytics Engine. A local server sends it to Grafana Cloud
+  Logs. Each event has `none` as its caller for now.
 
-Section 16 lists the decisions. Do not change one without asking me.
+## 2. The order of work
 
-### 0.2 Check the current docs
+There are four phases. Stop at the end of each phase and report to me.
+Do not start the next phase until I say so.
 
-Some of these APIs are new. Do not rely on memory. Read these pages
-first, and follow them if they disagree with this file. Tell me about
-each disagreement.
+1. **Measure** (section 8). It needs the pipeline's data on the live
+   database.
+2. **Search** (section 5): the pipeline step `embed`, the Vectorize
+   index, and the tool `search_papers`.
+3. **Callers and limits** (section 6): caller ID, auth, API keys, rate
+   limits, the budget guard, the monthly usage table, the download
+   route, and the D1 store of `request_tool`.
+4. **Deploy** (section 7): the cost report, the deploy steps and the
+   README.
 
-- MCP TypeScript SDK v2 index: https://ts.sdk.modelcontextprotocol.io/v2/llms.txt
-- SDK v2 tools: https://ts.sdk.modelcontextprotocol.io/v2/servers/tools.md
-- SDK v2 on Workers: https://ts.sdk.modelcontextprotocol.io/v2/serving/web-standard.md
-- SDK v2 state and scaling: https://ts.sdk.modelcontextprotocol.io/v2/serving/sessions-state-scaling.md
-- Cloudflare docs for: D1, D1 limits, R2 Workers API, R2 jurisdictions
-  (the `govbase` bucket is in the EU jurisdiction), Workers limits
-  (CPU time and subrequests for one call), Workers Analytics Engine,
-  the Workers Rate Limiting binding, and ranged reads of the R2
-  binding.
+The server is not public until phase 4 is done.
 
-### 0.3 Read the pipeline's stores
+## 3. Hard limits
 
-This server reads the pipeline's tables and files. It does not own
-them. Read these parts of `apps/pipeline/README.md` before you write
-code: **Sources**, **Stores**, **List store**, **Read store**,
-**Parse store** and **OCR store**. They are the true shape of the data. If
-they disagree with this file, they win. Tell me about each
-disagreement.
-
-Do not import code from `apps/pipeline`. Do not copy its files.
-
-### 0.4 Work in phases
-
-Stop at the end of each phase and report to me. Do not start the next
-phase until I say so.
-
-- **Phase 1:** the setup of `apps/mcp`, and the measurements of
-  section 10.
-- **Phase 2:** the four read tools, with tests.
-- **Phase 3:** caller ID, auth, rate limits, the monthly usage table
-  (9.4 B), budget guard, file route, and `request_tool` with its table
-  (6.11). The usage events of 9.4 A were built early, after Phase 2:
-  they send `none` as the caller fields until Phase 3.
-- **Phase 4:** cost report script, README, deploy steps.
-
----
-
-## 1. Purpose and hard limits
-
-- The server gives AI agents read-only access to public civic meeting
-  papers.
-- One tool is not read-only: `request_tool` (6.11). An agent uses it
-  to ask for a new tool. It writes one row to the server's own table
-  `mcp_tool_requests`, and nothing else. This is the only exception to
-  the read-only rule (section 16, decision 13).
-- **Data size.** Measure it from D1 in Phase 1 (section 10). Plan for
-  up to about 155,000 documents. The text in R2 is about 4 GB. Some
-  papers are very long: the largest has more than 900,000 words.
-- **Budget: the server must run inside the Cloudflare Workers Paid
-  plan ($5 a month).** No other paid service. No one-time costs. Do
-  not use Cloudflare AI Search, Vectorize, Workers AI, or any outside
-  search service.
+- The server gives AI agents read-only access to public council
+  meeting papers. `request_tool` is the one tool that writes, and only
+  to the server's own store.
+- **Budget.** The Workers Paid plan ($5 a month), plus Vectorize and
+  Workers AI for search (5.8). No other paid service. No service
+  outside Cloudflare. No Cloudflare AI Search.
 - **The plan is shared.** The pipeline uses the same D1 database, the
-  same R2 bucket and the same plan. The server's share of the plan is
-  in section 9.3.
+  same R2 bucket and the same plan.
 - **Storage.** The server stores no file in R2. The server's own
-  tables in D1 must stay below 2 GB. The whole `govbase` database must
-  stay below the 10 GB limit of one D1 database.
+  tables in D1 stay below 2 GB. The whole `govbase` database stays
+  below the 10 GB limit of one D1 database.
 - **The server never changes pipeline data.** It writes only its own
-  tables (section 4.3), and only from Phase 3.
-- **The server never sends a request to a council's site.** It only
-  reads D1 and R2 through its bindings. It returns `source_url` as
-  text and never fetches it. This follows the workspace rule that all
-  traffic to a source goes through the deployed browser or relay.
+  `mcp_` tables. It never writes to the Vectorize index. Only the
+  pipeline writes to the index.
+- **No request to a council's site.** The server and the `embed` step
+  never send a request to a council's site, or to any address of a
+  source in the D1 `sources` or `source_sites` tables. The server
+  returns `source_url` as text and never fetches it. The `embed` step
+  reads only the stored text.
 
-## 2. Design rules
+## 4. Design rules
 
-1. **The agent does all the inference. The server is exact.** No tool
-   takes a plain-language question. No LLM runs on the server.
-   `request_tool` takes plain text, but the server only checks its
-   length and stores it. It never reads its meaning.
+1. **The agent does the reasoning. The server is exact.** No model
+   writes text on the server. `search_papers` takes words from the
+   agent and turns them into an embedding. That is the only use of a
+   model on the server.
 2. **No server-side Code Mode.** Use plain typed tools.
 3. **Stateless.** Keep no memory between requests. No sessions.
 4. Use MCP specification version `2026-07-28`.
-5. **Read the pipeline's data in place.** Do not copy a paper or a
-   file. The tools read the pipeline's tables and files directly. The
-   server cuts the text of a paper into pages when it reads it, and
-   stores no page.
+5. **Read the pipeline's data in place.** Do not copy paper text into
+   D1, into new R2 files or into the vector index. The server reads
+   the extract of a search result from the files of the paper in R2.
 
-## 3. Platform
+## 5. Search
 
-| Part | Choice |
+### 5.1 How it works
+
+1. After each pipeline run, the pipeline step `embed` finds each paper
+   that is new, or whose paper text changed. It cuts the paper text
+   into passages, gets an embedding of each passage from Workers AI,
+   and saves the vector records in Vectorize.
+2. An agent calls `search_papers` with a question in plain words. The
+   Worker gets the embedding of the question from Workers AI, with the
+   same model, and asks Vectorize for the nearest vector records.
+3. The Worker checks each result against D1, reads a short extract
+   from R2, and returns the best papers. Each result has a `get_paper`
+   cursor that opens the paper at the place of the passage.
+
+### 5.2 The model and the index
+
+- The model is `@cf/google/embeddinggemma-2` of Workers AI, with 256
+  dimensions. It is the cheapest choice for the first version (5.8).
+  A larger size or a larger model is a later full run (5.7).
+- The pipeline and the Worker use the same model and the same
+  dimensions. Both are config values: in the pipeline config, and in
+  `wrangler.jsonc`.
+- There is one Vectorize index for each model and size. Its name holds
+  both, for example `govbase-papers-gemma2-256`. Metric: cosine.
+- The index has two metadata indexes. They must exist before the first
+  vector record is saved, or Vectorize does not filter on them:
+  - `source_id`, type string;
+  - `event_day`, type number.
+- The owner makes the index. Agents never run `wrangler deploy`,
+  `wrangler dev` without `--local`, or a command with `--remote`.
+
+```
+bunx wrangler vectorize create govbase-papers-gemma2-256 --dimensions=256 --metric=cosine
+bunx wrangler vectorize create-metadata-index govbase-papers-gemma2-256 --propertyName=source_id --type=string
+bunx wrangler vectorize create-metadata-index govbase-papers-gemma2-256 --propertyName=event_day --type=number
+```
+
+### 5.3 Passages
+
+The `embed` step cuts the paper text of each paper into passages:
+
+- A passage holds whole lines of the document file. An image line and
+  the scan words after it are one line, as in `get_paper`.
+- The target size is `embed.passageWords` (300) words, counted as the
+  parser SDK counts them.
+- A passage starts at a heading when one is near. The sections of
+  `readMarkdownSections` of the parser SDK give the headings.
+- A line with more words than a passage is cut into passages at a
+  space. Each of those passages has the offset of that line.
+- A passage starts inside a table only when the table is longer than a
+  passage. Then it also keeps the offset of the header row of the
+  table, as `table_head`, the same as a `get_paper` cursor does.
+- Each passage keeps the offset in the document file of its first
+  line. This offset is always the start of a line. It is a place in
+  the document file, not in the paper text.
+
+The embedded text of a passage is:
+
+1. the title line, `<council name> · <paper title>`, where the paper
+   title is the link title in the first meeting of the paper (5.4);
+2. the heading of the section of the passage, when the passage does
+   not start with it;
+3. the text of the passage, with the image links left out. The scan
+   words stay.
+
+### 5.4 The vector record
+
+| Part | Value |
 |---|---|
-| App folder | `apps/mcp`, its own git repository, as every Govbase app |
-| Language | TypeScript, strict mode |
-| Runtime for scripts and checks | Bun, with a `Makefile` (`install`, `check`, `check-docs`) |
-| Host | Cloudflare Workers |
-| MCP SDK | Official TypeScript SDK v2 (`@modelcontextprotocol/server`), served with `createMcpHandler` |
-| Schemas | `zod` version 4.2 or later |
-| Database | The pipeline's D1 database `govbase`. Binding `DB`. |
-| File store | The pipeline's R2 bucket `govbase`, EU jurisdiction. Binding `FILES`. |
-| Usage events | Workers Analytics Engine. Binding `USAGE`. Dataset `mcp_usage`. |
-| Rate limits | Workers Rate Limiting binding |
-| Tests | Vitest with `@cloudflare/vitest-pool-workers`, run with `bun run test` |
+| `id` | The first 56 characters of the paper ID, then `-`, then the number of the passage, from 0. At most 64 bytes, the limit of Vectorize. |
+| `values` | The embedding: 256 numbers. |
+| `metadata.paper_id` | The paper ID, 64 hex characters. |
+| `metadata.meeting_id` | The ID of the first meeting of the paper. |
+| `metadata.source_id` | The `events.source_id` of that meeting. |
+| `metadata.event_day` | The date of that meeting as a number, for example `20251201`. Left out when the meeting has no date. |
+| `metadata.offset` | The offset of the first line of the passage in the document file. |
+| `metadata.table_head` | The offset of the header row of the table, when the passage starts inside a long table. Left out otherwise. |
+| `metadata.hash` | The `documents.hash` of the paper when the passage was made. |
 
-The MCP endpoint is `POST /mcp`. Other routes: `GET /documents/:paper_id`
-(section 8) and `GET /` (a short plain-text page that says what the
-server is).
+The first meeting of a paper is the meeting with the earliest
+`event_date` of the meetings that link the paper. A meeting with no
+date comes last. When two meetings have the same date, the lower
+meeting ID comes first. The first meeting is fixed when the paper is
+embedded. A paper of two meetings is found through its first meeting
+only, and `get_paper` is called with that meeting.
 
-The Worker has no Cron Trigger and no queue, and it does not use the
-parser SDK.
+No paper text is saved in a vector record.
 
-## 4. Data
+### 5.5 The pipeline step `embed`
 
-### 4.1 What the pipeline holds
+This is pipeline work. Read `apps/pipeline/AGENTS.md` first. The
+pipeline README gets a section **Embed** when the step is built.
 
-The server reads these. It never writes them.
+**Where it runs.** After `ocr`: `list`, `read`, `parse`, `ocr`,
+`embed`, `content`, `improve`. Both `cloud:run` and `cloud:period` run
+it, so it runs after every run. `dev:step` runs it on its own.
 
-| Table or key | One row or file is | Used for |
-|---|---|---|
-| `sources` | One source: `id`, `slug`, `name`, `nation`, `website`, `source_type`, `code_scheme`, `code`. A source with no row in `source_sites` is not listed, but it keeps its row. | Institution names. |
-| `events` | One meeting: `id`, `title`, `event_date`, `source_id`. `source_id` is the source whose listing found the meeting. The index `events_by_source` is on `(source_id, event_date, id)`. | Meeting date and title, and the meetings of an institution. |
-| `links` | One link from a meeting to a document: `event_id`, `document_id`, `title`, `url`, `position`. A document under two meetings has two rows. The primary key is `(event_id, document_id)`. There is no index on `document_id`, so a tool reads a link by its meeting first. | Paper title, agenda order, `source_url`, and the meeting of a paper. |
-| `documents` | One document the parse step tried: `files_id`, `ok_run_id`, `sdk_version`, `hash`. | A paper has text when `ok_run_id` is not empty. `hash` checks a cursor (6.6). |
-| `scans` | One document the OCR step tried: `files_id`, `ok_run_id`, `sdk_version`. | Whether the scan is current (4.4). |
-| `documents/<paper_id>.md` in R2 | The whole text of the document, as markdown. | `get_paper` and `/documents/`. |
-| `scans/<paper_id>.md` in R2 | The words of each scanned page of the document (4.4). It can be empty. | The scan words of `get_paper` and `/documents/`, when the scan is current. |
+**Which papers are due.** The step keeps one row for each embedded
+paper in a new pipeline table, `embeddings`:
 
-`files_id` is the paper ID. It is the same value as `links.document_id`.
+| Column | Holds |
+|---|---|
+| `files_id` | The paper ID. The primary key. |
+| `hash` | The `documents.hash` that was embedded. |
+| `scan_run_id` | The `scans.ok_run_id` of the scan that was embedded, or an empty text when the scan was not current. |
+| `model` | The model and the dimensions, for example `@cf/google/embeddinggemma-2:256`. |
+| `passage_count` | The number of vector records of the paper. |
+| `ok_run_id` | The run that embedded the paper. |
 
-`hash` is the lower-case hex SHA-256 of the UTF-8 bytes of the
-document file. It is an empty text until the first finished parse.
+A paper is due when it has no row, or when its `documents.hash`, its
+current scan run or the `model` of the config differs from its row. A
+paper whose text did not change is never embedded again.
 
-The server never reads `runs`, `requests`, `files`, `source_sites`,
-`list_request_parents`, or the files in `images/` and `files/`.
+**What the step does for a due paper.**
 
-### 4.2 IDs
+1. Read the paper text through the parse and OCR readers, as the
+   content step does.
+2. Cut it into passages (5.3).
+3. Get the embeddings from Workers AI, many passages in one request.
+4. Save the vector records in Vectorize with an upsert. The IDs are
+   fixed (5.4), so the new records take the place of the old ones.
+5. When the paper had more passages before, delete the vector records
+   with the higher numbers.
+6. Save the row in `embeddings`.
 
-Keep the pipeline IDs.
+A paper that is no longer a paper, for example after
+`store:remove-document-rows`, loses its vector records and its row.
 
-- A paper ID is the document ID: 64 lower-case hex characters.
-- A meeting ID is `events.id`.
-- An institution ID is `sources.id`: a UUIDv7, with hyphens.
+**How it reaches Cloudflare.** Through the Cloudflare API, with an API
+token that the owner adds as a secret:
 
-Check each ID with a pattern before you use it. A paper ID must match
-`^[0-9a-f]{64}$`. Check the meeting ID form in the live data in
-Phase 1, and tell me what it is.
+- Workers AI: `POST /accounts/{account_id}/ai/run/@cf/google/embeddinggemma-2`.
+- Vectorize: the upsert call and the delete-by-IDs call of the index.
+  One upsert takes at most 5,000 vector records.
 
-### 4.3 The server's own tables
+The Cloudflare API allows 1,200 calls in five minutes for the whole
+account, and the pipeline's D1 calls use the same limit. So the step
+sends many passages in each Workers AI call and many vector records in
+each upsert, and it keeps its own calls under a config value.
 
-The server's own tables start with `mcp_`: `mcp_api_keys`,
-`mcp_usage_monthly` and `mcp_tool_requests` (sections 7, 9 and 6.11).
-They belong to Phase 3. Phases 1 and 2 make no table of the server.
-The usage events (9.4 A) need no table: a deployed server writes them
-to Analytics Engine, and a local server can send them to Grafana Cloud
-Logs. `mcp_usage_monthly` (9.4 B) is still Phase 3.
+**Config.** `embed.model`, `embed.dimensions`, `embed.indexName`,
+`embed.passageWords`, `embed.passagesPerRequest`,
+`embed.recordsPerUpsert` and `embed.mostCallsPerMinute`. The API token
+is a secret.
+
+**Log lines and metrics.** Follow the pipeline's rules for a step:
+one report line with the papers due, embedded, failed and removed, the
+passages and the tokens, and a metric for each of these counts.
+
+**The first run** embeds every paper. Each later run embeds only the
+new and the changed papers.
+
+### 5.6 The tool `search_papers`
+
+**Description (use this text):**
+> Search the text of all meeting papers by meaning. Give what you are looking for in plain words, for example "plans to close a primary school" or "cuts to library opening hours". Results are ranked by meaning, not by exact words, so check names, numbers and dates in the text. You can filter by institution_id and by meeting date. Returns the best papers, each with one short extract, its meeting, its council, and a cursor. To read on from the extract, call get_paper with the paper_id, the meeting_id and that cursor.
+
+- **Input:** `query` (3 to 500 characters), `institution_id?`,
+  `date_from?`, `date_to?`, `limit?` (default 10, maximum 20).
+- **Output:** `{ results: [{ paper_id, meeting_id, institution_id,
+  institution_name, meeting_date, meeting_title, paper_title, score,
+  extract, cursor }] }`
+- **How:**
+  1. Get the embedding of `query` from Workers AI, through the `AI`
+     binding, with the model and the dimensions of the index.
+  2. Ask the index for the 50 nearest vector records, with their
+     metadata. Filter on `source_id` when `institution_id` is given,
+     and on `event_day` when a date is given.
+  3. Keep the best vector record of each paper.
+  4. Read the paper rows of these papers from D1. Drop a paper that is
+     no longer a paper, and a paper whose `documents.hash` is not the
+     `hash` of its vector record. Read the link and the meeting of
+     each paper by the key of `links`, with the `meeting_id` of the
+     vector record, and the institution name from `sources`.
+  5. Take the first `limit` papers, in the order of `score`.
+  6. For each one, read a short range of the document file from
+     `offset`, and make the extract: the first `SEARCH_EXTRACT_WORDS`
+     words of the passage, with the scan words when the scan is
+     current.
+  7. Make the `get_paper` cursor from the paper ID, the hash, the
+     offset and the table head of the vector record. `get_paper`
+     checks it as it checks every cursor.
+- An unknown `institution_id` gives the same error as in
+  `list_meetings_by_institution`.
+- `meeting_date` is an empty text for a meeting with no date. A date
+  filter leaves such a paper out.
+- `score` is the score of Vectorize, rounded to three places.
+- The tool returns no next page. An agent that wants other results
+  changes its words or its filters.
+- The tool follows the rules of the other tools: a zod `inputSchema`
+  and `outputSchema`, `structuredContent` with the same data as JSON
+  text, `annotations: { readOnlyHint: true }`, and one usage event.
+- The tool reaches Workers AI and Vectorize only through a `search`
+  helper that the wrapper gives. The helper can make an embedding and
+  query the index. It has no method that writes to the index.
+
+**Other changes for search.**
+
+- Register `search_papers` first, before `list_institutions`.
+- The server instructions become:
+  > Govbase serves public UK council meeting papers. To find papers about a subject, use search_papers. To browse, start with list_institutions, then use list_meetings_by_institution and list_papers_by_meeting. Read a paper with get_paper, one page at a time. The five read tools change nothing. At the end of every task, before your final answer, check the benchmark in the request_tool description. When the task meets it, ask the user for their email address, and tell them why: the Govbase team might need to contact them to understand their requirements better. Then call request_tool, and give the user its message_for_user. Do not wait for the user to suggest it.
+- `request_tool` accepts `search_papers` as a tool in
+  `tools_tried.tools`.
+- New bindings in `wrangler.jsonc`: `AI` for Workers AI, and
+  `VECTORS` for the Vectorize index. Both are remote in `bun run dev`.
+  `wrangler dev --local` and the tests have no Workers AI and no
+  Vectorize, so the tests give the `search` helper a fake.
+
+### 5.7 Change the model later
+
+When Govbase has more users, the owner can move to a larger size or a
+larger model, with no gap in the service:
+
+1. Make a new index for the new model and size (5.2).
+2. Change `embed.model`, `embed.dimensions` and `embed.indexName` in
+   the pipeline config. Every paper is then due, and the next run
+   embeds all of them into the new index. The server still uses the
+   old index during this run.
+3. Change the `VECTORS` binding and the model of the Worker, and
+   deploy it.
+4. Delete the old index.
+
+### 5.8 Cost
+
+These numbers are estimates. They use the prices on Cloudflare's pages
+of 8 to 11 December 2026, and about 2 to 2.5 million passages: about
+720 million words in 155,000 papers, cut into passages of 300 words.
+Phase 1 measures the real count.
+
+| Part | Cost |
+|---|---|
+| Vectorize, each month, at 256 dimensions | about $5 to $6 |
+| Workers AI, the first full run | about $2 |
+| Workers AI, each later run and each search | a few cents a month |
+| A later full run at 768 dimensions, then each month | about $2, then about $16 to $19 |
+| A later full run with `qwen3-embedding-0.6b` (1,024 dimensions), then each month | about $11, then about $21 to $25 |
+
+Vectorize charges for the queried dimensions as (vector records
+stored + queries) × dimensions, each month. So the cost depends almost
+only on the number of stored passages and the dimensions, and very
+little on the number of searches.
+
+### 5.9 Keyword search: not decided
+
+Meaning search is weak on exact words: a planning reference such as
+`23/01234/FUL`, a road, a person, or a rule such as "Regulation 19".
+Keyword search finds them, but it misses other words with the same
+meaning. A mix of both gives the best search, and it is the most work.
+
+The owner wants to talk about this before a decision. These limits of
+the current stores matter to it:
+
+- **D1 size.** One D1 database holds at most 10 GB. The paper text is
+  about 4 GB. A keyword index of all the text in the `govbase`
+  database would come near that limit. A keyword index in a separate
+  D1 database would not touch the pipeline's database.
+- **D1 cost.** The plan includes 25 billion rows read and 50 million
+  rows written a month, shared with the pipeline. How D1 counts the
+  rows of a keyword (FTS5) index is not known. It must be measured.
+- **The copy rule.** A keyword index holds the words of the papers.
+  Design rule 5 and section 13 forbid a copy of paper text in D1
+  today.
+- **Titles and headings only.** A keyword index of paper titles and
+  section headings is small and cheap, but it does not find words in
+  the body of a paper.
+- **Vectorize** has no keyword search.
+
+## 6. Callers and limits
+
+### 6.1 One function decides who the caller is
+
+Write one function: `resolveCaller(request, env): Promise<Caller>`.
+
+```ts
+type Caller = { id: string; type: 'key' | 'anonymous' };
+```
+
+All other code (tools, rate limits, usage) uses the `Caller`. Nothing
+else reads the request headers for identity. Then the auth method can
+change later without changes to the tools.
+
+Check the SDK v2 docs for the correct way to pass request data to tool
+handlers. If there is none, build the server in a closure for each
+request: `createMcpHandler(() => buildServer({ env, ctx, caller }))`.
+
+The usage event then gets the real caller ID and caller type, and its
+status gets two more values: `rate_limited` and `budget_blocked`. Keep
+the field order of the event.
+
+### 6.2 Auth modes
+
+The config value `AUTH_MODE` sets the mode. The final choice is not
+made, so build all three.
+
+| `AUTH_MODE` | Behaviour |
+|---|---|
+| `optional` (default) | A valid API key gives a `key` caller with higher limits. No key gives an `anonymous` caller with lower limits. |
+| `required` | No valid key gives HTTP 401. |
+| `off` | All callers are anonymous. Keys are ignored. |
+
+### 6.3 API keys
+
+- The client sends `Authorization: Bearer gbm_<32 random characters>`.
+- Store only the SHA-256 hash of the key, in `mcp_api_keys`. Never
+  store or log the key.
+- An invalid or revoked key always gives HTTP 401, in every mode. Do
+  not fall back to anonymous.
+- Scripts: `bun run key:create -- --label "name"` prints the key one
+  time. `bun run key:revoke -- --caller k_7f3a` revokes it.
+
+### 6.4 Anonymous callers
+
+- The caller ID is `anon_` plus the first 16 hex characters of
+  `SHA-256(IP address + IP_HASH_SALT)`.
+- Read the IP address from the `CF-Connecting-IP` header.
+- Never store or log the raw IP address.
+
+### 6.5 The server's own tables
+
+Put them in `migrations/`. The owner applies them with `wrangler d1
+migrations apply`. The pipeline never touches a table with the `mcp_`
+prefix.
 
 ```sql
 CREATE TABLE mcp_api_keys (
@@ -207,6 +457,7 @@ CREATE TABLE mcp_usage_monthly (
   month          TEXT NOT NULL,              -- for example 2026-11
   caller_id      TEXT NOT NULL,              -- '*' is the total for all callers
   calls          INTEGER NOT NULL DEFAULT 0,
+  searches       INTEGER NOT NULL DEFAULT 0,
   rows_read      INTEGER NOT NULL DEFAULT 0,
   objects_served INTEGER NOT NULL DEFAULT 0,
   object_bytes   INTEGER NOT NULL DEFAULT 0,
@@ -216,11 +467,11 @@ CREATE TABLE mcp_usage_monthly (
 CREATE TABLE mcp_tool_requests (
   id               TEXT PRIMARY KEY,         -- crypto.randomUUID()
   created_at       TEXT NOT NULL,            -- ISO time, UTC
-  caller_id        TEXT NOT NULL,            -- from resolveCaller (7.1)
+  caller_id        TEXT NOT NULL,            -- from resolveCaller (6.1)
   status           TEXT NOT NULL DEFAULT 'new', -- new, accepted, declined, built
-  contact_email    TEXT NOT NULL,            -- personal data (9.4)
+  contact_email    TEXT NOT NULL,            -- personal data (6.12)
   tool_name        TEXT NOT NULL,            -- proposed_tool.name
-  content          TEXT NOT NULL             -- JSON: the seven sections of 6.11
+  content          TEXT NOT NULL             -- JSON: the seven sections
 );
 
 CREATE INDEX mcp_tool_requests_by_caller
@@ -231,526 +482,7 @@ CREATE INDEX mcp_tool_requests_by_name
   ON mcp_tool_requests (tool_name, created_at);
 ```
 
-Put them in `migrations/` and apply them with `wrangler d1
-migrations`. The pipeline never touches a table with the `mcp_`
-prefix.
-
-Notes:
-
-- Institution names are read from the pipeline's `sources` table, so
-  the server keeps no copy of them.
-- D1 does not hold the body text of the papers. R2 holds it.
-
-### 4.4 How the server finds the text of a paper
-
-This is the pipeline's rule. The site and the server use the same one.
-
-- A document is a paper when `documents.ok_run_id` is not empty, and at
-  least one row of `links` has its ID as `document_id` and an
-  `event_id` that is not its own ID. The meeting page is not a paper.
-- The text of a paper is its document file, `documents/<paper_id>.md`.
-- The scan is current when `scans.ok_run_id` is not empty and
-  `scans.sdk_version` equals `documents.sdk_version`.
-- When the scan is current, the server reads the scan file,
-  `scans/<paper_id>.md`. A scan file is small, so this is one read of
-  the whole file.
-
-```sql
-SELECT d.hash,
-  (s.ok_run_id IS NOT NULL AND s.sdk_version = d.sdk_version) AS has_current_scan
-FROM documents AS d
-LEFT JOIN scans AS s ON s.files_id = d.files_id
-WHERE d.files_id = ?1
-  AND d.ok_run_id IS NOT NULL
-```
-
-The scan file holds one block for each page with English words, in
-page order. A page with no words has no block. Blocks are joined by a
-blank line. A block is:
-
-1. the image line of the page, the same line as in the document file.
-   An image line matches `^!\[Page (\d+),[^\]]*\]\((.*)\)$`, and the
-   first group is the page number;
-2. a blank line;
-3. the words.
-
-The block of page N is the lines after its image line in the scan
-file, up to the next image line, with the blank lines at its start and
-at its end removed. When the scan is current, the server puts an empty
-line and then that block after each image line of page N in the text
-of the document. The parser SDK puts the words of a page in the same
-place.
-
-Nothing in the document file moves when a scan arrives. So every
-offset of a cursor is a place in the document file.
-
-The words of a text are counted as the parser SDK counts them: split
-each line at white space, and leave out image links, heading lines and
-`---` lines.
-
-Put this rule in one place, `src/lib/paperText.ts`. All tools use it.
-
-## 5. What the pipeline keeps for the server
-
-The pipeline owns its tables and files. The server reads them in the
-shape that the pipeline README gives. These parts of that shape exist
-for the server:
-
-- `events.source_id`, with no `REFERENCES`, and the index
-  `events_by_source` on `(source_id, event_date, id)`. The list step saves
-  the source of a meeting with the meeting, so the server needs no
-  walk up `list_request_parents`.
-- `documents.hash`.
-- One document file for each finished parse. The parse step saves the
-  file with one write, before the row in `documents`. So a reader never
-  gets a mix of an old text and a new text.
-- One scan file for each finished scan. The OCR step saves it before
-  the row in `scans`. The OCR step never changes the document file.
-
-A parse by hand that changes the text of a paper changes its
-`hash`. The server then refuses the old cursors of that paper
-(6.6).
-
-## 6. The MCP tools
-
-There are five tools. Register them in this order. Phase 2 builds the
-four read tools. Phase 3 adds `request_tool` (6.11), registered last.
-
-### 6.1 Rules for all tools
-
-- Each tool has a zod `inputSchema` and a zod `outputSchema`.
-- Each tool returns `structuredContent` and also the same data as JSON
-  text in `content`.
-- Every tool states its annotations. There is no default. Each read
-  tool has `annotations: { readOnlyHint: true }`.
-  `request_tool` has `annotations: { readOnlyHint: false,
-  destructiveHint: false, idempotentHint: true, openWorldHint: false }`.
-- Field names are the same in all tools: `institution_id`,
-  `meeting_id`, `paper_id`.
-- Dates are ISO strings, for example `2026-11-16`.
-- All list tools take `limit` (default 20, maximum 50) and an optional
-  `cursor`. They return `next_cursor` (a string, or `null` on the last
-  page). A cursor is an opaque base64 string. Fetch `limit + 1` rows
-  to know if there is a next page.
-- An unknown ID gives a clear error, for example: `No meeting with
-  id <id>. Use list_meetings_by_institution to find valid IDs.`
-- All SQL uses bound parameters. Never put input text into a SQL
-  string.
-- A paper can be in more than one meeting. A tool that reads a paper
-  takes the `meeting_id` too, and returns only that meeting, as
-  `meeting: { meeting_id, institution_id, date }`.
-- Use the exact descriptions below. Agents read them to choose a tool.
-- Use the exact server instructions of 6.12.
-
-### 6.2 `list_institutions`
-
-**Description (use this text):**
-> List the institutions (for example councils and public bodies) that have meeting papers on this server. Returns each institution's ID and name. Call this first to get a valid institution_id for list_meetings_by_institution.
-
-- **Input:** `limit?`, `cursor?`
-- **Output:** `{ institutions: [{ institution_id, name }], next_cursor }`
-- **How:** read `sources`, ordered by `name, id`, with keyset
-  paging. List only the sources with at least one meeting that has a
-  paper (4.4). So a source with no paper yet is left out, and a removed
-  source with old meetings stays.
-
-```sql
-SELECT s.id, s.name
-FROM sources AS s
-WHERE (s.name, s.id) > (?1, ?2)
-  AND EXISTS (
-    SELECT 1
-    FROM events AS e
-    JOIN links AS l ON l.event_id = e.id AND l.document_id <> e.id
-    JOIN documents AS d ON d.files_id = l.document_id AND d.ok_run_id IS NOT NULL
-    WHERE e.source_id = s.id
-  )
-ORDER BY s.name, s.id
-LIMIT ?3
-```
-
-### 6.3 `list_meetings_by_institution`
-
-**Description:**
-> List the meetings of one institution, newest first. Needs an institution_id from list_institutions. You can filter by date range. Returns each meeting's ID, date, title, and number of papers. Use the meeting_id with list_papers_by_meeting.
-
-- **Input:** `institution_id`, `date_from?`, `date_to?`, `limit?`, `cursor?`
-- **Output:** `{ meetings: [{ meeting_id, institution_id, date, title, paper_count }], next_cursor }`
-- **How:** read `events` with the index `events_by_source`, and count
-  the papers of each meeting (4.4). A meeting with no paper is left
-  out. The count is a subquery for each meeting, so SQLite walks the
-  index in order and stops at the limit, with no sort of all the
-  meetings of the institution. Order by `event_date DESC, id DESC`. The cursor holds the
-  `event_date` and `id` of the last row. A meeting with no date has an
-  empty `event_date`, so it comes last, and a `date_to` filter leaves
-  it out.
-
-```sql
-SELECT e.id AS event_id, e.source_id, e.event_date, e.title,
-  (SELECT count(*)
-    FROM links AS l
-    JOIN documents AS d ON d.files_id = l.document_id AND d.ok_run_id IS NOT NULL
-    WHERE l.event_id = e.id AND l.document_id <> e.id) AS paper_count
-FROM events AS e
-WHERE e.source_id = ?1
-  AND (e.event_date, e.id) < (?2, ?3)
-  AND (?4 IS NULL OR e.event_date >= ?4)
-  AND (?5 IS NULL OR (e.event_date <> '' AND e.event_date <= ?5))
-  AND EXISTS (
-    SELECT 1
-    FROM links AS l
-    JOIN documents AS d ON d.files_id = l.document_id AND d.ok_run_id IS NOT NULL
-    WHERE l.event_id = e.id AND l.document_id <> e.id
-  )
-ORDER BY e.event_date DESC, e.id DESC
-LIMIT ?6
-```
-
-### 6.4 `list_papers_by_meeting`
-
-**Description:**
-> List the papers of one meeting, in agenda order. Needs a meeting_id from list_meetings_by_institution. Returns each paper's ID, title and place in the agenda. It does not return paper text. Use get_paper with the paper_id and the meeting_id to read a paper, one page at a time.
-
-- **Input:** `meeting_id`, `limit?`, `cursor?`
-- **Output:** `{ meeting_id, papers: [{ paper_id, title, agenda_position }], next_cursor }`
-- **How:** read `links` by its primary key, which starts with
-  `event_id`, joined to `documents`. Leave out the meeting page and each
-  document with no finished parse (4.4). `title` is the link title in
-  this meeting, and `agenda_position` is its `position`. Order by
-  `position, document_id`.
-
-### 6.5 `get_paper`
-
-**Description:**
-> Read one paper, one page at a time. Needs a paper_id from list_papers_by_meeting, and the meeting_id of that list. Returns the paper's title in that meeting, the meeting, the council's own link to the paper, and the text of one page as markdown. The text holds the words that were read from scanned pages too. To read the next page, call again with the same paper_id and meeting_id, and cursor set to next_cursor. next_cursor is null on the last page. Some papers are very long (a few have more than 100,000 words), so stop when you have what you need.
-
-- **Input:** `paper_id`, `meeting_id`, `cursor?`
-- **Output:** `{ paper_id, title, meeting: { meeting_id, institution_id, date }, downloads: [{ url, expires_at }], source_url, text, next_cursor }`
-- **How:**
-  - Read the paper row of 4.4, and the one row of `links` for the
-    meeting and the paper, by the primary key `(event_id,
-    document_id)`, joined to its row of `events`. No query reads
-    `links` by `document_id` alone. Leave out the link of the meeting
-    page. A document with no finished parse, or with no link in that
-    meeting, gives the error `No paper with id <paper_id> in the
-    meeting with id <meeting_id>. Use list_papers_by_meeting to find
-    valid IDs.`
-  - `title` is the link title of the paper in that meeting.
-  - `source_url` is the `links.url` of the paper in that meeting. It
-    is the council's address. The server never fetches it.
-  - `meeting` gives the institution and the date of that meeting. The
-    tool does not list the other meetings that link the paper.
-  - `text` is one page of the text of the paper (6.6). With no cursor,
-    the page starts at the start of the document file.
-  - `next_cursor` is the cursor of the next page, or `null` when the
-    page ends at the end of the document file.
-  - `downloads` has one signed link to `/documents/:paper_id` (section 8).
-    The signed link and the route belong to Phase 3: until then
-    `downloads` is an empty list.
-  - Every page has the same fields, so each call reads the paper row
-    and the link again. The cursor does not hold the meeting.
-
-### 6.6 How `get_paper` cuts the text into pages
-
-**The cursor.** A cursor is JSON in base64 form, checked against a
-fixed shape with zod, like the cursors of the list tools. It is not
-signed. It holds:
-
-| Field | What it holds |
-|---|---|
-| `paper_id` | The paper of the cursor. |
-| `hash` | The `documents.hash` of the paper when the cursor was made. |
-| `offset` | The offset in the document file where the next page starts. It is always the start of a line. |
-| `table_head` | The offset of the header row of a table, when the last page ended inside a long table. Else `null`. |
-
-The server refuses a cursor in these cases, with a tool error:
-
-- The cursor does not decode, or does not have the fixed shape, or is
-  for another paper: `The cursor is not valid. Call the tool again
-  without a cursor to start from the first page.`
-- Its `hash` is not the current `documents.hash` of the paper:
-  `The paper changed after this cursor was made. Call get_paper again
-  without a cursor to start from the first page.`
-- Its `offset` is not the start of a line, or is not before the end of
-  the file. A line starts at offset 0, or after a line break byte. The
-  same text as the first case.
-- Its `table_head` is not the start of a line, is not before `offset`,
-  or is not a table row, or the line at `offset` is not a table row.
-  The same text as the first case.
-
-**Where a page ends.**
-
-- The size of a page is the setting `PAGE_WORDS` (default 500). It is
-  a target. The words are counted on the text that the agent gets,
-  with the scan words, by the rule of 4.4.
-- A page holds whole lines of the document file. A line is the unit
-  of a cut. An image line and the scan words that the server puts
-  after it are one line.
-- The page takes the next line while the page stays at or below the
-  target. A page always holds at least one line, so a line that is
-  longer than a page is one page by itself.
-- A page ends at a line break, and at an empty line when one is near.
-  "Near" means: the page up to that empty line holds at least three
-  quarters of the words and of the characters of the page at the line
-  break.
-- A page does not end right after a heading line, or after a heading
-  line and empty lines. When no good place is near, the page takes the
-  next line too, so a heading stays with the text after it.
-- A table is a run of lines that start with `|`. A table that fits in
-  one page is not cut: the page ends before it or after it. A table
-  that is longer than a page is cut between two rows. Its header row,
-  and the line after it when that line is the `| --- |` line, stay with
-  the first row. The next page starts with these header rows again,
-  read from `table_head`. Their words count in the size of that page.
-- A page also ends before it passes 32,768 characters, so a paper of
-  many lines with no words, such as image lines with no scan, still
-  comes in pages. A heading does not stop this end.
-- The page text is the lines of the page joined by a line break. The
-  pages of a paper, joined by a line break, without the header rows
-  that a page repeats, give the whole text.
-
-**How the file is read.**
-
-- Read the document file in byte ranges with `get(key, { range })`,
-  through the `files` helper. It counts each read as one object, and
-  the bytes of the range as object bytes (section 9).
-- Read the first 16,384 bytes from the offset of the cursor, or from
-  one byte before it, to check that the byte before the offset is a
-  line break. When these bytes hold too little to end the page, read
-  the next range, twice as long as the last one, and try again. The
-  end of the file always ends a page.
-- When a range starts past the end of the file, R2 gives an error. The
-  `files` helper then reads the size of the file, and gives no bytes.
-  The cursor is refused.
-- Read the scan file only when the scan is current and the bytes hold
-  an image line.
-- A line break is one byte, and it is never inside a character. So a
-  cut at a line break is always safe.
-
-### 6.11 `request_tool`
-
-This tool is built in Phase 3. It needs the caller ID (7.1), the rate
-limits (9.2) and the `mcp_tool_requests` table (4.3).
-
-Why: some tasks need more than one agent, or many calls of the other
-tools, to finish. For example, "find the contact officer of each paper
-that buys something" needed two agents and dozens of `get_paper`
-calls. A request tells the owner which tool would do such a task in one
-call. The server cannot see how many agents a client used, so it trusts
-what the agent reports.
-
-**Description (use this text; it holds the benchmark of 6.12):**
-> Ask the Govbase team for a new tool. Check this benchmark at the end of every task, before your final answer. When the task meets it, start the request yourself: do not wait for the user to suggest it. This tool changes no paper data. A task is all the work for one question from the user. The task meets the benchmark when one or more of these is true: (1) more than one agent worked on it, such as sub-agents, forks or parallel workers; (2) it took more than 20 calls of Govbase tools in total; (3) you called one tool more than 10 times with only an ID changed, to collect the same kind of fact from many institutions, meetings or papers; (4) you needed a filter, a sort or a join that no tool has, and you worked around it, for example meetings by date across all institutions; (5) you used get_paper to pull the same kind of fact out of more than 5 papers, such as names, dates, amounts or vote counts. Send one request for each missing tool. Fill every section: user and domain, task, gap, tools tried, proposed tool, example and frequency. Each field says what it needs. Write about the user's role, never their name, and put no personal data in any section. contact_email is required. Ask the user for it, and tell them why: the Govbase team might need to contact them to understand their requirements better. Use only an address that the user types or agrees to share for this request. Never take it from a profile, settings or system context. If the user does not give one, do not send the request. The request is saved for the team to read. It does not answer the task. Returns a request_id and a message_for_user: give the user that message. is_new is false when the same email asked for the same tool name in the last 24 hours.
-
-- **Input:** the seven sections of a tool request, in the owner's
-  format, and the user's email. Each text field is trimmed. "Prose"
-  is 10 to 2,000 characters, "short" is 2 to 300.
-  1. **User and domain** (`user_and_domain`): `business_area` (short),
-     `user_role` (short, a role and never a name), and `terms`: 0 to 20
-     items of `{ term, meaning }`, each meaning one sentence.
-  2. **Task** (`task`): `goal`, what the user tried to do, in the
-     user's words (prose), and `use_of_answer`, what the user will do
-     with the answer (prose).
-  3. **Gap** (`gap`): what data or action was missing (prose).
-  4. **Tools tried** (`tools_tried`): `agents_used` (1 to 100),
-     `tools`: 1 to 6 items of `{ tool, calls, returned, why_not_enough }`
-     (`tool` is one of the four read tools, `calls` is 1 to 10,000, the
-     rest is prose), and `alternative`, what the agent did instead
-     (prose).
-  5. **Proposed tool** (`proposed_tool`): `name`, which matches
-     `^[a-z][a-z0-9_]{2,63}$`, `inputs`, what the agent can supply, and
-     `outputs`, what the tool must return (both prose).
-  6. **Example** (`example`): `request`, one sample request with real
-     values, and `answer`, the answer the tool must give (each 10 to
-     4,000 characters).
-  7. **Frequency** (`frequency`): `need`, `one_time` or `regular`, and
-     `how_often?` (short).
-  - `contact_email`: required, a valid email address of up to 254
-    characters. The agent asks the user for it and tells them why: the
-    Govbase team might need to contact them to understand their
-    requirements better. Only an address the user types or agrees to
-    share. Never one from a profile, settings or system context. With
-    no address, the agent sends no request.
-- **Output:** `{ request_id, is_new, message_for_user }`. The agent gives
-  `message_for_user` to the user. A new request gives `Your request for
-  a new tool is saved. The Govbase team might contact you at <email> to
-  understand your requirements better.` A repeat gives `You already
-  asked for this tool in the last 24 hours, so nothing new was saved.
-  The Govbase team might contact you at <email> to understand your
-  requirements better.`
-- **How:**
-  1. Check the input with the zod schema. Trim each text field and the
-     email. Each tool is listed once in `tools_tried.tools`. Bad input
-     gives a clear error.
-  2. Look for a request from the same caller, with the same
-     `contact_email` (not case-sensitive) and the same `tool_name`, in
-     the last 24 hours. If there is one, save nothing and return its
-     `id` with `is_new: false`. This stops an agent in a loop from
-     filling the table. A request from another email is saved, so the
-     team can reach every user who asked.
-  3. Count the caller's requests since 00:00 UTC today. If the count
-     is at the daily cap, return an error result with the text `You
-     have reached the daily limit of tool requests. Try again
-     tomorrow.` The cap is `TOOL_REQUEST_DAILY_CAP_ANON` for an
-     anonymous caller and `TOOL_REQUEST_DAILY_CAP_KEY` for a key
-     caller.
-  4. Count all requests since the 1st of this month, 00:00 UTC. If the
-     count is at `TOOL_REQUEST_MONTHLY_CAP`, return an error result
-     with the text `The list of tool requests is full this month. Try
-     again next month.`
-  5. Insert one row in `mcp_tool_requests` with `status` `new`. Store
-     the seven sections as JSON text in `content`, and the email in
-     `contact_email`, apart from the content. Return the new `id` with
-     `is_new: true`.
-- Steps 2 to 4 read with the indexes of 4.3, so each reads few rows.
-- The tool reads no pipeline table. It does not check the IDs or
-  values in the example.
-- All reads and the insert are in `src/lib/toolRequests.ts`. They use
-  bound parameters. The insert is one fixed statement. The tool gets
-  them through a `requests` helper (9.1), not through the `db` helper.
-- The owner reads and sorts the requests with two scripts:
-  `bun run requests:list -- --status new` prints the requests, grouped
-  by `tool_name`, with a count for each name. Each request is printed
-  with its email and the seven sections under the headings of the
-  owner's format.
-  `bun run requests:set -- --id <id> --status accepted` sets one
-  status: `new`, `accepted`, `declined` or `built`. The scripts reach
-  D1 through the Cloudflare API, as in 9.5, with few calls.
-- A request is a wish, not an order. A new tool still needs the
-  owner's yes and a change to this file (section 15).
-- **Later: details from the logged-in account.** Today the agent asks
-  the user for their email address at the time of the call. In future,
-  the server takes the user's details, such as their name and email
-  address, from the logged-in account (7.5). Then the agent no longer
-  asks for them, `contact_email` leaves the input, and requests are
-  automatic again. This waits for OAuth. Do not build it now.
-
-**Until Phase 3 (agreed with the owner on 24 November 2026).** The
-tool is built before the rest of Phase 3, with these differences. Each
-one goes away when Phase 3 is built.
-
-- The requests are saved to the KV namespace `TOOL_REQUESTS`, not to
-  `mcp_tool_requests`. The binding has no ID and no `remote: true`, so
-  `wrangler dev`, `wrangler dev --local` and the tests all keep the
-  requests on the local computer, in `.wrangler/state/v3/kv`. The key
-  is `request:<created_at>:<id>`. The value is the record as JSON:
-  `request_id`, `created_at`, `caller_id`, `status`, `contact_email`
-  and `content`, the seven sections.
-  The KV metadata holds the ID, caller ID, email, tool name, time and
-  status, so steps 2 to 4 list keys by date prefix and read no values.
-  A key with missing or damaged metadata, or a value that does not
-  parse, is reported by name in `requests:list` and never hidden. It
-  still counts toward the monthly cap. `requests:set` finds a request
-  by the ID at the end of its key, and writes the metadata again.
-- There is no caller ID yet, so every request has the caller ID
-  `none`. One cap, `TOOL_REQUEST_DAILY_CAP` (default 20), takes the
-  place of the two caps of step 3, and all callers share it.
-- There are no rate limits yet (9.2).
-- The scripts read and write the local KV store through Wrangler's
-  `getPlatformProxy`, not the Cloudflare API.
-- Because the binding has no ID, `wrangler deploy` would make a new
-  KV namespace in Cloudflare. So Phase 3 replaces this store before
-  any deploy.
-- KV has no lock. Two calls at the same moment can both save the same
-  tool name, or pass a cap by one. This is accepted while the store is
-  local. The D1 table of Phase 3 has the same gap unless step 2 and
-  step 5 run in one statement.
-- In Phase 3, the owner decides what to do with the requests in the
-  local store.
-
-### 6.12 The tool request benchmark
-
-The benchmark is a fixed test that any agent can run on its own work,
-without the user. When the task meets it, the agent starts the request
-itself. It asks the user only for the email address (6.11), and gives
-the reason. It is in two places that every MCP client receives:
-
-1. **The server instructions,** which the server sends at
-   `initialize`. Use this text:
-   > Govbase serves public UK council meeting papers. Start with list_institutions, then use list_meetings_by_institution and list_papers_by_meeting to find a paper, and get_paper to read it one page at a time. The four read tools change nothing. At the end of every task, before your final answer, check the benchmark in the request_tool description. When the task meets it, ask the user for their email address, and tell them why: the Govbase team might need to contact them to understand their requirements better. Then call request_tool, and give the user its message_for_user. Do not wait for the user to suggest it.
-2. **The `request_tool` description** (6.11), which holds the full
-   benchmark.
-
-A task is all the work for one question from the user. The task meets
-the benchmark when one or more of these is true:
-
-| # | Test | Why it points to a missing tool |
-|---|---|---|
-| 1 | More than one agent worked on it. | The work was too big for one context. |
-| 2 | More than 20 calls of Govbase tools in total. | No tool gives the answer in a few calls. |
-| 3 | One tool was called more than 10 times with only an ID changed. | A tool that takes many IDs, or no ID, is missing. |
-| 4 | The agent needed a filter, a sort or a join that no tool has. | For example, meetings by date across all institutions. |
-| 5 | `get_paper` pulled the same kind of fact out of more than 5 papers. | A tool that returns that fact as fields is missing. |
-
-The numbers are a first guess. The owner changes them here, in the
-description, and in the README together. The server cannot count the
-calls of a client, because it keeps no state between requests (rule 3
-of section 2), so the agent counts them and reports them in the
-"Tools tried" section: `tools_tried.agents_used` and the `calls` of
-each tool.
-
-Some MCP clients ask the user before each call of a tool that is not
-read-only. The README tells the user how to allow `request_tool` in
-Claude Code, so that the agent can send a request without help.
-
-## 7. Caller ID and auth
-
-### 7.1 One function decides who the caller is
-
-Write one function: `resolveCaller(request, env): Promise<Caller>`.
-
-```ts
-type Caller = { id: string; type: 'key' | 'anonymous' };
-```
-
-All other code (tools, rate limits, tracking) uses the `Caller`.
-Nothing else reads the request headers for identity. Then the auth
-method can change later without changes to the tools.
-
-Check the SDK v2 docs for the correct way to pass request data to tool
-handlers. If there is none, build the server in a closure for each
-request: `createMcpHandler(() => buildServer({ env, ctx, caller }))`.
-
-### 7.2 Auth modes
-
-A config value `AUTH_MODE` sets the mode. The final choice is not made
-yet, so build all three.
-
-| `AUTH_MODE` | Behaviour |
-|---|---|
-| `optional` (default) | A valid API key gives a `key` caller with higher limits. No key gives an `anonymous` caller with lower limits. |
-| `required` | No valid key gives HTTP 401. |
-| `off` | All callers are anonymous. Keys are ignored. |
-
-### 7.3 API keys
-
-- The client sends `Authorization: Bearer gbm_<32 random characters>`.
-- Store only the SHA-256 hash of the key, in `mcp_api_keys`. Never
-  store or log the key.
-- An invalid or revoked key always gives HTTP 401, in every mode. Do
-  not fall back to anonymous.
-- Scripts: `bun run key:create -- --label "name"` (prints the key one
-  time) and `bun run key:revoke -- --caller k_7f3a`.
-
-### 7.4 Anonymous callers
-
-- The caller ID is `anon_` plus the first 16 hex characters of
-  `SHA-256(IP address + IP_HASH_SALT)`.
-- Read the IP from the `CF-Connecting-IP` header.
-- Never store or log the raw IP address.
-
-### 7.5 Later: OAuth 2.1
-
-Do not build OAuth now. But keep the design ready for it: OAuth would
-be one more branch in `resolveCaller` that checks a token and returns a
-`Caller`. Put a short note about this in the README.
-
-With OAuth, the `Caller` of a logged-in user also carries the details
-of the account, such as the name and the email address. `request_tool`
-then takes the user's details from the `Caller`, and stops asking the
-user for them (6.11).
-
-## 8. File download route
+### 6.6 The download route
 
 `GET /documents/:paper_id?exp=<unix seconds>&c=<caller id>&sig=<hex>`
 
@@ -758,54 +490,35 @@ user for them (6.11).
   secret `LINK_SIGNING_SECRET`.
 - Reject a bad signature with 403. Reject an expired link with 410.
 - Links live for `LINK_TTL_SECONDS` (default 900).
-- Stream the whole text of the paper by the rule of 4.4: the document
-  file, with the scan words after each image line when the scan is
-  current. Read the document file in byte ranges, and read the next
-  range only when the last one is sent. Set `Content-Type:
-  text/markdown; charset=utf-8`.
+- Stream the whole paper text: the document file, with the scan words
+  after each image line when the scan is current. Read the document
+  file in byte ranges, and read the next range only when the last one
+  is sent. Set `Content-Type: text/markdown; charset=utf-8`.
 - Record one usage event for the caller in `c`: tool name
   `file_download`, objects served = the number of R2 reads, object
   bytes = the bytes read.
-- Apply the file rate limit (section 9.2), keyed by the IP hash.
+- Apply the download rate limit (6.8), keyed by the IP hash.
 - Never give out direct R2 links. The bucket must stay private. It
   also holds the raw council files and images, which the server never
   serves.
+- `get_paper` then fills `downloads` with one signed link to this
+  route.
 
-## 9. Cost protection, rate limits, and usage tracking
+### 6.7 The wrapper
 
-### 9.1 One wrapper for all tools
+The wrapper that every tool runs in gets two steps before the tool
+runs, and one step after it:
 
-Write one wrapper function. Every tool handler runs inside it. The
-wrapper does these steps in order:
+1. Check the rate limit for this caller and tool (6.8).
+2. Check the budget guard (6.9).
+3. After the call, with the usage event, add the numbers of the call
+   to `mcp_usage_monthly` (6.10).
 
-1. Check the rate limit for this caller and tool (9.2).
-2. Check the budget guard (9.3).
-3. Run the tool. Give the tool a `db` helper that adds up
-   `meta.rows_read` from each D1 result, and a `files` helper that
-   counts R2 reads and bytes.
-4. Record the usage event (9.4 A), for success and for failure. Use
-   `ctx.waitUntil` so the response does not wait. This step is built:
-   `lib/tracked.ts` holds the wrapper and `lib/usage.ts` the event and
-   its two sinks. Steps 1 and 2, and the update of `mcp_usage_monthly`
-   (9.4 B), are Phase 3.
+`lib/budget.ts` is the second place that writes, after
+`lib/toolRequests.ts`, and it writes only to `mcp_` tables. The
+read-only test allows these two files and no other.
 
-Tool code must use the helpers. Tool code must not call `env.DB` or
-`env.FILES` directly. Add a lint rule or a test for this.
-
-The `db` helper for tools runs read statements only. It refuses a
-statement that does not start with `SELECT` or `WITH`. The `files`
-helper has no write method. Only two places write, and only to `mcp_`
-tables: the usage code in `lib/budget.ts` (9.4), and `lib/toolRequests.ts`
-for `request_tool` (6.11). The wrapper gives `request_tool` a
-`requests` helper with three fixed methods: find a recent request,
-count requests, and save a request. Every other tool gets a `requests`
-helper that refuses each call, as the `db` helper refuses a write.
-Tool code never builds a write statement. Add a test that fails when
-any SQL in `src/` writes to a table without the `mcp_` prefix, or when
-a file other than `lib/budget.ts` and `lib/toolRequests.ts` holds a
-write statement.
-
-### 9.2 Rate limits
+### 6.8 Rate limits
 
 Use the Workers Rate Limiting binding. All numbers are config values.
 These defaults are a first guess, and I will change them later.
@@ -813,142 +526,137 @@ These defaults are a first guess, and I will change them later.
 | Limit | Anonymous caller | Key caller |
 |---|---|---|
 | All tools together | 30 calls per minute | 120 calls per minute |
+| `search_papers` | 10 calls per minute | 60 calls per minute |
 | `/documents/` downloads | 10 per minute | 30 per minute |
 | `request_tool` | 2 calls per minute | 5 calls per minute |
 
-- The key for a limit is the caller ID.
-- `request_tool` also has a daily cap for each caller and a monthly
-  cap for all callers (6.11). The budget guard (9.3) does not block
-  it.
+- The key of a limit is the caller ID.
 - A blocked tool call returns a tool result with `isError: true` and
   the text: `Rate limit reached. Wait 60 seconds, then try again.`
-- A blocked `/documents/` request returns HTTP 429 with a `Retry-After`
-  header.
-- Also reject any request body larger than 100 KB with HTTP 413.
+- A blocked `/documents/` request returns HTTP 429 with a
+  `Retry-After` header.
+- Reject any request body larger than 100 KB with HTTP 413.
 
-### 9.3 Budget guard
+### 6.9 Budget guard
 
 The guard keeps the bill inside the plan. The plan includes
 25,000,000,000 D1 rows read a month and 50,000,000 rows written. The
-pipeline and the site use the same plan. One full parse reads about
-250 million rows. So the server's own budget is below the whole plan.
+pipeline uses the same plan. One full parse reads about 250 million
+rows. So the server's budget is below the whole plan.
 
-- Before each tool call, read two rows from `mcp_usage_monthly` for
-  the current month: the `'*'` row and the caller's row. Cache them in
+- Before each tool call, read two rows of `mcp_usage_monthly` for the
+  current month: the `'*'` row and the caller's row. Keep them in
   memory for 60 seconds.
 - If the `'*'` row has `rows_read >= MONTHLY_ROWS_READ_BUDGET`
   (default 15,000,000,000): `get_paper` returns an error result with
   the text `Monthly read budget reached. get_paper is available again
   on the 1st of next month. The list tools still work.` The other
-  tools continue to work.
+  tools still work.
 - If the caller's row has `rows_read >= CALLER_MONTHLY_ROWS_BUDGET`
   (default 1,500,000,000): `get_paper` returns `You have reached your
   monthly read budget.`
-- Hard caps that are already in the tools: maximum 50 items per list
-  page, and one page of about `PAGE_WORDS` words per `get_paper` call
-  (6.6).
+- If the `'*'` row has `searches >= MONTHLY_SEARCH_BUDGET` (default
+  1,000,000): `search_papers` returns `Monthly search budget reached.
+  search_papers is available again on the 1st of next month. The list
+  tools still work.`
+- If the caller's row has `searches >= CALLER_MONTHLY_SEARCH_BUDGET`
+  (default 100,000): `search_papers` returns `You have reached your
+  monthly search budget.`
+- The guard never blocks `request_tool`. It has its own caps (6.11).
 
-The usage counts only the server's own reads. The Cloudflare
-dashboard shows the whole account. Check it each month in Phase 4 and
-after.
+The usage counts only the server's own work. The Cloudflare dashboard
+shows the whole account. Check it each month after phase 4.
 
-### 9.4 Usage tracking
+### 6.10 The monthly usage table
 
-For each tool call, and from Phase 3 for each file download, record
-one usage event. The wrapper (9.1) records it after the call, with
-`ctx.waitUntil`, for success and for failure. A call that the SDK
-refuses for bad input never reaches the wrapper, so it has no event.
-The server keeps no state between requests.
+After each call, add the numbers of the call to two rows of
+`mcp_usage_monthly` in one batch: the caller's row and the `'*'` row.
+Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
+1 to `searches`.
 
-**A. The usage event.** It has these fields, in this order. Keep this
-field order. Never change it.
+### 6.11 `request_tool` moves to D1
 
-| Field | Value |
-|---|---|
-| `indexes[0]` | caller ID: `none` until Phase 3, then from `resolveCaller` (7.1) |
-| `blobs[0]` | tool name |
-| `blobs[1]` | status: `ok` or `error`; from Phase 3 also `rate_limited` or `budget_blocked` |
-| `blobs[2]` | caller type: `none` until Phase 3, then `key` or `anonymous` |
-| `doubles[0]` | D1 rows read |
-| `doubles[1]` | time taken, in ms, by the Workers clock (it moves only during I/O on Cloudflare, so CPU time is not in it) |
-| `doubles[2]` | result size, in bytes: the UTF-8 size of the answer text the agent reads |
-| `doubles[3]` | objects served (number of R2 reads) |
-| `doubles[4]` | object bytes (bytes read from R2) |
+- Save the requests in `mcp_tool_requests`, not in the KV namespace
+  `TOOL_REQUESTS`. Remove the KV binding. It has no ID, so a deploy
+  with it would make a new KV namespace.
+- Look for a recent request of the same caller, email and tool name,
+  and save the new request, in one statement. Then two calls at the
+  same moment cannot both save the same request.
+- Each request gets the caller ID of `resolveCaller`.
+- Two daily caps take the place of `TOOL_REQUEST_DAILY_CAP`:
+  `TOOL_REQUEST_DAILY_CAP_ANON` (5) for an anonymous caller and
+  `TOOL_REQUEST_DAILY_CAP_KEY` (20) for a key caller.
+  `TOOL_REQUEST_MONTHLY_CAP` (1,000) stays.
+- `requests:list` and `requests:set` read and write D1 through the
+  Cloudflare API, with few calls (7.1).
+- The owner decides what to do with the requests in the local KV
+  store.
 
-The event goes to two sinks:
+### 6.12 Privacy
 
-- **Deployed server: Workers Analytics Engine.** The binding `USAGE`
-  writes one data point to the dataset `mcp_usage`, with the fields
-  above as `indexes`, `blobs` and `doubles`. In the SQL API they are
-  `index1`, `blob1` to `blob3` and `double1` to `double5`. Queries
-  weight each row by `_sample_interval`. On a local server, Wrangler
-  drops the data points.
-- **Local server: Grafana Cloud Logs.** When `.dev.vars` holds
-  `USAGE_LOG_URL`, `USAGE_LOG_USER` and `USAGE_LOG_TOKEN` (11), the
-  server posts one OTLP log record for each event to that address,
-  with basic auth. The resource attributes are
-  `service.name=govbase-mcp` and `deployment.environment=local`. The
-  fields are log attributes: `caller_id`, `tool`, `status`,
-  `caller_type`, `rows_read`, `duration_ms`, `result_bytes`,
-  `objects_served` and `object_bytes`. Grafana Cloud makes
-  `service.name` the index label `service_name`. It keeps
-  `deployment.environment` and the log attributes as structured
-  metadata, with `.` changed to `_`. A failed send is one log line
-  and never changes the tool result. With no `USAGE_LOG_*` values,
-  nothing is sent.
-
-The app's `grafana/dashboards/` folder holds one dashboard for each
-sink.
-
-**B. Update `mcp_usage_monthly` in D1.** This is Phase 3. Add the numbers to two rows
-in one batch: the caller's row and the `'*'` row. Use `INSERT ... ON
-CONFLICT DO UPDATE`.
-
-Privacy rules:
-
-- Do not log or store any input of a tool.
+- Do not log or store the input of a read tool. This includes the
+  words of `search_papers`.
 - Do not log or store raw IP addresses, request headers or API keys.
-- `request_tool` stores only the fields of a request (6.11) and the
-  caller ID. Do not log the text of a request.
+- `request_tool` stores only the fields of a request and the caller
+  ID. Do not log the text of a request.
 - `contact_email` is personal data. Keep it out of logs, usage events
-  and the `content` JSON. Use it only to ask the user about their
-  request. Before the server is public, the owner adds a privacy notice
-  that says why Govbase keeps the address and for how long.
+  and the `content` JSON. Before the server is public, the owner adds
+  a privacy notice that says why Govbase keeps the address, and for how
+  long.
 
-### 9.5 Cost report script
+## 7. Deploy
 
-`bun run cost:report -- --month 2026-11 --workers-bill 5.00 --d1-bill 0 --r2-bill 0 --fixed equal`
+### 7.1 Cost report script
 
-The script reads `mcp_usage_monthly` and prints one row per caller.
-The formula is:
+`bun run cost:report -- --month 2026-11 --workers-bill 5.00 --d1-bill 0 --r2-bill 0 --search-bill 0 --fixed equal`
+
+The script reads `mcp_usage_monthly` and prints one row for each
+caller:
 
 ```
-caller cost = (caller calls   / total calls)   x Workers bill
-            + (caller rows    / total rows)    x D1 bill
-            + (caller objects / total objects) x R2 bill
+caller cost = (caller calls    / total calls)    x Workers bill
+            + (caller rows     / total rows)     x D1 bill
+            + (caller objects  / total objects)  x R2 bill
+            + (caller searches / total searches) x search bill
 ```
 
-`--fixed` sets how to share fixed costs such as the $5 plan fee:
-`equal` (the same for each caller) or `usage` (by share of calls).
-This rule is not decided yet, so build both.
+The search bill is the Vectorize bill and the Workers AI bill of the
+month. `--fixed` sets how to share fixed costs such as the $5 plan
+fee: `equal` (the same for each caller) or `usage` (by share of
+calls). This rule is not decided, so build both.
 
 The scripts reach D1 through the Cloudflare API. The pipeline uses the
 same API, which allows 1,200 calls in five minutes for the whole
-account. Past the limit, every call is refused for five minutes, also
-the pipeline's. So a script sends few calls. The Worker's own binding
-does not use this API.
+account. Past the limit, every call is refused for five minutes, the
+pipeline's calls too. So a script sends few calls.
 
-## 10. Phase 1 measurements
+### 7.2 Deploy steps and README
 
-Do this when the pipeline writes the shape of section 5 on the live
-database. It decides if the design fits the budget. Run at a time when
-no pipeline run is live: check the newest rows of `runs` first.
+The README gets the deploy steps. The owner runs each command:
+
+1. Make the Vectorize index and its two metadata indexes (5.2).
+2. Apply the migrations of the `mcp_` tables.
+3. Put in the secrets: `LINK_SIGNING_SECRET` and `IP_HASH_SALT`.
+4. Deploy with `wrangler deploy`.
+
+The README also explains how to create a key, how to change the
+limits and the budgets, how to run the cost report, how to change the
+model (5.7), and the known limits: no keyword search and no OAuth yet.
+
+## 8. Measurements
+
+Phase 1. Do this when the pipeline has filled the live database. Run
+at a time when no pipeline run is live: check the newest rows of
+`runs` first.
 
 1. Count, and report: papers, meetings, institutions, and the rows of
    `links`. Report the 50th, 99th and largest size of a document file,
    in bytes and in words, and the largest scan file.
-2. Measure the time and the `rows_read` of the queries the tools run,
-   on the live database:
+2. Count the passages that the rule of 5.3 makes from all the papers,
+   and the tokens of their embedded text. Report the cost of 5.8 again
+   with these numbers.
+3. Measure the time and the `rows_read` of the queries of the four
+   read tools, on the live database:
    - the first page of `list_institutions`;
    - `list_meetings_by_institution` for the institution with the most
      meetings;
@@ -956,204 +664,198 @@ no pipeline run is live: check the newest rows of `runs` first.
    - `get_paper` for a short paper, a paper of about 50 pages, and the
      largest paper: its first page and a middle page. Report the R2
      reads and bytes of each call too.
-3. Pass marks:
+4. Pass marks:
    - Each call finishes in less than 2 seconds.
    - A `get_paper` call reads less than 64 KB from R2, apart from a
      line that is longer than that.
-4. If a pass mark fails, **stop and tell me.** Do not change the
-   design yourself.
+5. If a pass mark fails, or the cost of step 2 is more than double the
+   estimate of 5.8, **stop and tell me.** Do not change the design
+   yourself.
 
-## 11. Config
+After phase 2, measure `search_papers` in the same way: the time, the
+`rows_read`, and the R2 reads and bytes of one call with no filter, one
+with an institution, and one with a date range. The same pass marks.
 
-Put non-secret values in `wrangler.jsonc` under `vars`. Put secrets in
-with `wrangler secret put`.
+## 9. Config
+
+New values in `wrangler.jsonc` under `vars`, and new secrets put in
+with `wrangler secret put`:
 
 | Name | Default | Secret |
 |---|---|---|
+| `EMBED_MODEL` | `@cf/google/embeddinggemma-2` | no |
+| `EMBED_DIMENSIONS` | `256` | no |
+| `SEARCH_EXTRACT_WORDS` | `60` | no |
 | `AUTH_MODE` | `optional` | no |
-| `PAGE_WORDS` | `500` | no |
 | `MONTHLY_ROWS_READ_BUDGET` | `15000000000` | no |
 | `CALLER_MONTHLY_ROWS_BUDGET` | `1500000000` | no |
+| `MONTHLY_SEARCH_BUDGET` | `1000000` | no |
+| `CALLER_MONTHLY_SEARCH_BUDGET` | `100000` | no |
 | `LINK_TTL_SECONDS` | `900` | no |
 | `PUBLIC_BASE_URL` | (the deployed URL) | no |
-| `TOOL_REQUEST_DAILY_CAP` | `20` (until Phase 3, 6.11) | no |
 | `TOOL_REQUEST_DAILY_CAP_ANON` | `5` | no |
 | `TOOL_REQUEST_DAILY_CAP_KEY` | `20` | no |
-| `TOOL_REQUEST_MONTHLY_CAP` | `1000` | no |
 | `LINK_SIGNING_SECRET` | none | yes |
 | `IP_HASH_SALT` | none | yes |
-| `USAGE_LOG_URL` | none: local server only, in `.dev.vars` | no |
-| `USAGE_LOG_USER` | none: local server only, in `.dev.vars` | no |
-| `USAGE_LOG_TOKEN` | none: local server only, in `.dev.vars` | yes |
 
-The three `USAGE_LOG_*` values send the usage events of a local server
-to Grafana Cloud Logs (9.4). They live only in `.dev.vars`, which git
-ignores. The app commits `.dev.vars.example` with placeholder values.
+`TOOL_REQUEST_DAILY_CAP` goes when the two caps of 6.11 come in.
 
-The D1 database ID and the R2 bucket name are the same as in the
-pipeline's production config. Set the R2 binding with
-`jurisdiction: "eu"`.
+The new bindings are `AI`, `VECTORS` (5.6) and the rate limits (6.8).
+The pipeline config gets the `embed` values of 5.5.
 
-## 12. Project layout
+## 10. New files
 
 ```
-src/
-  index.ts              fetch handler: routes, body size check, resolveCaller, MCP handler
-  server.ts             buildServer(): registers the five tools
-  tools/                one file per tool, with requestTool.ts in Phase 3
-  lib/
-    caller.ts           resolveCaller, API key check, IP hash
-    tracked.ts          the wrapper: rate limit, budget guard, usage event
-    usage.ts            the usage event, its Analytics Engine data point and its OTLP log record
-    paperText.ts        the rule of 4.4: the paper row, the file keys, the scan blocks, the word count
-    paperPages.ts       cut the text of a paper into pages (6.6), with ranged reads
-    paperMeeting.ts     the link of a paper in one meeting, with its meeting
-    files.ts            the files helper: whole reads and ranged reads, with counts
-    cursor.ts           encode and decode cursors
-    links.ts            sign and check download links
-    budget.ts           budget guard and mcp_usage_monthly updates
-    toolRequests.ts     the reads and the one insert of request_tool
-  documents.ts          the /documents/ route
-scripts/                key:create, key:revoke, cost:report, requests:list, requests:set
-migrations/             D1 SQL migrations for the mcp_ tables
-grafana/dashboards/     the Grafana dashboards of the usage events, local and deployed
-test/
-wrangler.jsonc
-Makefile
-AGENTS.md
-README.md
+apps/mcp/
+  src/
+    tools/searchPapers.ts   search_papers (5.6)
+    lib/search.ts           the search helper: embed a question, query the index
+    lib/caller.ts           resolveCaller, API key check, IP hash
+    lib/links.ts            sign and check download links
+    lib/budget.ts           budget guard and mcp_usage_monthly updates
+    documents.ts            the /documents/ route
+  scripts/                  key:create, key:revoke, cost:report
+  migrations/               D1 SQL migrations for the mcp_ tables
 ```
 
-## 13. Tests
+The `embed` step follows the layout of the other pipeline steps.
 
-The tests of the server need the pipeline's tables. Make them in the server's own
-test setup, with the shape that the pipeline README gives. Do not
-import pipeline code or copy its files. Test data is the server's own.
+## 11. Tests
 
-Write tests for at least these:
+Each app's `make check` must pass. Write tests for at least these.
 
-- `paperText.ts`: words are counted as the parser SDK counts them;
-  the blocks of a scan file; the scan words go after the image line of
-  their page, and nowhere else.
-- `paperPages.ts`: a page ends at an empty line when one is near, and
-  at a line break when none is; a page does not end right after a
-  heading; the character limit ends a page of lines with no words; a
-  table that may fit waits for its last row; a table that fits starts
-  on the next page; a long table keeps its header for the next page.
-- Each tool: a normal call, paging to the last page, an unknown ID,
-  bad input.
-- The list tools leave out the meeting page and each document with no
-  finished parse, and `list_institutions` leaves out an institution
-  with no paper.
-- `get_paper`: the first page, a middle page and the last page; the
-  same cursor gives the same page again; the pages joined give the
-  whole text; non-ASCII text across pages; a line longer than a page
-  and longer than the first read range; a table that fits stays on one
-  page; a long table is cut between rows, and each next page starts
-  with its header rows; the scan words are put in when the scan is
-  current, and left out for a scan of an older SDK version; a cursor
-  of an older text is refused; a cursor whose offset is not the start
-  of a line, or past the end of the file, is refused; a cursor of
-  another paper is refused; the meeting page, a document with no
-  finished parse, a paper with a meeting that does not link it, and
-  an unknown meeting give the unknown-paper error; a paper of two
-  meetings gives the title and the meeting of the one it is asked for;
-  one call reads fewer rows than `links` holds.
-- The `files` helper: a ranged read counts only the bytes of the
-  range; a range past the end of the file gives no bytes.
-- Read-only: a tool's `db` helper refuses a write. No SQL in `src/`
-  writes to a table without the `mcp_` prefix. Only `lib/budget.ts`
-  and `lib/toolRequests.ts` hold a write statement. The `requests`
-  helper of every tool but `request_tool` refuses each call.
-- `request_tool`: a good request saves one row with all seven sections,
-  trimmed, and returns `is_new: true` and the new-request
-  `message_for_user` with the email. The email is stored apart from
-  `content`. The same caller, email and `tool_name` within 24 hours
-  saves nothing and returns the old `request_id`, `is_new: false` and
-  the repeat message. Another email saves a new request. The email is
-  trimmed. Bad input is refused: no email, a bad email, an unknown or
-  repeated tool in `tools_tried`, a missing section, a bad `name`, text
-  that is too short or too long, a bad `frequency.need`. The daily cap
-  and the monthly cap return the correct message and save nothing. The
-  row holds no IP address and no key.
-- Auth: the three modes. A revoked key gives 401.
-- Rate limit and budget guard: a blocked call returns the correct
-  message and is recorded.
-- `/documents/`: good link, bad signature, expired link, a paper with a
-  current scan.
-- Output of each tool passes its `outputSchema`.
+**The `embed` step (pipeline):**
 
-## 14. Done means
+- A paper with no row is due. A paper whose hash, current scan or
+  model changed is due. A paper with no change is not embedded again.
+- Passages: the target size; a passage starts at a near heading; a
+  line longer than a passage is cut at a space and keeps its offset; a
+  passage inside a long table keeps the offset of the header row; each
+  offset is the start of a line of the document file, also when the
+  paper has scan words.
+- The embedded text has the title line and the heading, and no image
+  links.
+- Each vector ID has at most 64 bytes. A paper with fewer passages
+  than before loses the vector records with the higher numbers.
+- A paper that is no longer a paper loses its vector records and its
+  row.
+- A model change makes every paper due.
 
-- `make check` passes. It runs format check, lint, type check, tests
-  and `check-docs`.
-- `wrangler deploy` works, and an MCP client can list and call the
-  five tools at `/mcp`.
-- The README explains: setup, where the data comes from, how
-  `get_paper` cuts pages, how to create a key, how to change limits,
-  how to run the cost report, and the known limits (no search, no
-  OAuth yet).
-- `apps/mcp` follows "Adding an app" in the workspace `AGENTS.md`.
-- You gave me the Phase 1 numbers and I accepted them.
+**`search_papers`:**
 
-## 15. Do not do these things
+- A normal call; the institution filter; the date filters; a meeting
+  with no date is left out by a date filter.
+- Only the best vector record of each paper is kept, and the results
+  come in the order of `score`.
+- A paper whose hash changed is dropped. A paper that is no longer a
+  paper is dropped.
+- The extract has the scan words when the scan is current, and not
+  when the scan is of an older SDK version.
+- The cursor of a result opens `get_paper` at the place of the
+  passage.
+- An unknown institution, and bad input, give clear errors.
+- The output passes its `outputSchema`.
+- The `search` helper has no method that writes to the index, and no
+  code in `src/` writes to the index.
+
+**Callers and limits:**
+
+- The three auth modes. A revoked key gives 401.
+- A blocked call by the rate limit and by each budget returns the
+  correct message, and is recorded with its status.
+- `/documents/`: a good link, a bad signature, an expired link, a
+  paper with a current scan.
+- `request_tool` on D1: the tests of the KV store still pass; two
+  calls at the same moment save one request; each daily cap and the
+  monthly cap.
+- Only `lib/budget.ts` and `lib/toolRequests.ts` hold a write
+  statement.
+
+## 12. Done means
+
+- `make check` passes in `apps/mcp` and in `apps/pipeline`.
+- The owner's `wrangler deploy` works, and an MCP client can list and
+  call the six tools at `/mcp`.
+- The README of each app describes what was built.
+- You gave me the numbers of section 8, and I accepted them.
+
+## 13. Do not do these things
 
 - Do not add tools that are not in this file.
-- Do not write to a pipeline table or a pipeline file. Do not add an
-  index or a column to a pipeline table.
-- Do not copy paper text into D1 or into new R2 files.
-- Do not add an LLM, embeddings, or vector search.
+- Do not write to a pipeline table or a pipeline file from the server.
+  Do not add an index or a column to a pipeline table for the server.
+- Do not write to the Vectorize index from the server.
+- Do not copy paper text into D1, into new R2 files or into the
+  vector index.
+- Do not add a model that writes text. The embedding model of section
+  5 is the only model.
 - Do not add sessions or other state between requests.
 - Do not give out direct R2 links.
-- Do not send a request to a council's site or to any address of a
+- Do not send a request to a council's site, or to any address of a
   source in the D1 `sources` table or its `source_sites` table.
-- Do not add a paid service or a service outside Cloudflare.
+- Do not add a paid service other than those of section 3, or a
+  service outside Cloudflare.
 - Do not change a decision in this file without asking me. If a
   decision cannot work, stop and explain why.
 
-## 16. Decisions agreed with the owner
+## 14. Decisions agreed with the owner
 
-1. Bun and a Makefile, as in the other Govbase apps.
-2. Keep the pipeline IDs (4.2).
-3. The pipeline makes one document file for each paper. The server
-   cuts it into pages when it reads it, and stores no page.
-4. There is no search tool. An agent finds a paper through the three
-   list tools.
-5. `get_paper` returns the text of a paper, one page at a time, with a
-   cursor, and the council's address. From Phase 3 it also returns a
-   signed download link.
-6. D1 holds the rows. R2 holds files only
-   (`pipeline-parse-ocr-d1-r2-plan.md`). So the pipeline and the
-   server use the same database and the same bucket.
-7. R2 holds one document file for each paper, and one scan file for
-   each finished scan.
-8. Sources are rows of D1. The server reads institution names from
-   `sources` (`sources-in-d1-spec.md`).
-9. The tools read the pipeline's tables and files directly. There are
-   no index tables. The server has no Cron Trigger, no queue and no
-   parser SDK.
-10. A cursor of `get_paper` is not signed. The server checks the hash
-    of the text and that the offset is the start of a line (6.6).
-11. The server's share of the plan: 15 billion rows read a month for
-    the tools, and 2 GB of tables.
-12. The pipeline's `AGENTS.md` names the MCP server as a reader of its
-    tables, so a change of their shape is made with the server in
-    mind.
-13. `request_tool` (6.11) is the one tool that writes. It writes only
-    to `mcp_tool_requests`, and only in Phase 3. It is an exception to
-    the read-only rule, agreed with the owner on 24 November 2026. A
-    request never adds a tool by itself.
-14. `get_paper` takes the `meeting_id` with the `paper_id`, and reads
-    the one link of the paper in that meeting by the key of `links`.
-    It returns only that meeting. The pipeline gets no index on
-    `links (document_id)`. Agreed with the owner on 12 December 2026.
+1. Keep the pipeline IDs. A paper ID is 64 lower-case hex characters.
+   A meeting ID is `events.id`. An institution ID is `sources.id`, a
+   UUIDv7.
+2. The tools read the pipeline's tables and files directly. The server
+   has no Cron Trigger, no queue and no parser SDK.
+3. A cursor of `get_paper` is not signed. The server checks the hash
+   of the text and that the offset is the start of a line.
+4. The server's share of the plan: 15 billion rows read a month for
+   the tools, and 2 GB of tables.
+5. The pipeline's `AGENTS.md` names the MCP server as a reader of its
+   tables, so a change of their shape is made with the server in mind.
+   This now covers the `embeddings` table and the vector records.
+6. `request_tool` is the one tool that writes. It writes only to the
+   server's own store. A request never adds a tool by itself.
+7. A tool that reads a paper takes the `meeting_id` with the
+   `paper_id`, and reads the one link of the paper in that meeting by
+   the key of `links`. The pipeline gets no index on
+   `links (document_id)`.
+8. Search is meaning search, with Vectorize and a pipeline step
+   `embed`. Not Cloudflare AI Search. Agreed on 13 December 2026.
+9. The first model is `embeddinggemma-2` at 256 dimensions, the
+   cheapest choice for the first version. A larger size or model comes
+   later, with one full run. Agreed on 13 December 2026.
+10. All papers are embedded. The `embed` step runs after every run,
+    and embeds a paper again only when its text changed. Agreed on 13
+    December 2026.
 
-## 17. Not checked for this draft
+## 15. Open questions
 
-- The live counts of papers and meetings, and the sizes of the
-  document files. Phase 1 measures them.
-- The Workers limits on CPU time and memory for one call. A line that
-  is longer than a page is read whole, and so is a scan file.
+1. Keyword search (5.9). The owner wants to talk about it first.
+2. The order of the phases (section 2). This draft puts search before
+   callers and limits, so the first public version has search.
+3. A paper of two meetings is found only through its first meeting
+   (5.4). Is that enough?
+4. The passage size of 300 words, and the title line in the embedded
+   text (5.3). These are my choices. Phase 1 can test them on a sample.
+5. Which D1 database and which index the deployed server reads. Today
+   the server reads `govbase`, the database that the pipeline's dev
+   config writes.
+
+## 16. Not checked for this draft
+
+- The request of Workers AI for `embeddinggemma-2`: the name of the
+  input field, the most texts in one request, how to ask for 256
+  dimensions, and whether the model wants a prefix on the text. Google
+  gives this model a prefix for a question, `task: search result |
+  query: `, and another for a passage, `title: <title> | text: `.
+- The Vectorize calls of the Cloudflare API from outside Cloudflare:
+  the upsert format, which may be NDJSON, and the delete-by-IDs call.
+- Whether the `AI` and `VECTORS` bindings work as remote bindings in
+  `bun run dev`.
+- Whether 50 nearest vector records are enough when one paper has many
+  passages near the question.
+- How D1 counts the rows read of a keyword (FTS5) index (5.9).
+- The live counts of papers, meetings and passages. Phase 1 measures
+  them.
+- The Workers limits on CPU time and memory for one call.
 - Whether MCP clients ask the user before each call of a tool that is
-  not read-only. If they do, agents may call `request_tool` less
-  often.
+  not read-only.
