@@ -9,7 +9,7 @@ and never an app.
 git clone <this repo> govbase
 cd govbase
 make clone GITHUB_ORG=<org>   # clones every app repo into apps/
-make install                  # installs every app's dependencies
+make install                  # installs every app's dependencies and turns on the commit hooks
 make check                    # runs every app's own checks
 ```
 

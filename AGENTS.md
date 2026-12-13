@@ -17,7 +17,8 @@ documents.
 
 Each app folder is its own git repository. The workspace repository
 ignores them. The workspace tracks this file, `README.md`, `Makefile`,
-`.gitignore`, `.claude/`, and `docs/`.
+`.gitignore`, `.claude/`, `docs/`, and `tools/`, which holds the
+workspace's own commit hook and its test.
 
 There is no `CLAUDE.md` anywhere in this workspace. Claude Code reads
 `AGENTS.md` only when no `CLAUDE.md` or `CLAUDE.local.md` exists in the
@@ -85,6 +86,45 @@ working folder or above it. `make check-agents` fails if one appears.
     When stored data has the old shape, let the owner decide what to
     do with it.
 
+## Commit messages
+
+Every commit in every repository, the workspace included, follows the
+Git project's guide, "Describe your changes well" in
+https://git-scm.com/docs/SubmittingPatches#describe-changes.
+
+- Write the subject in the imperative mood, as an order to the code,
+  such as `add the COINS meeting reader`. The subject completes the
+  sentence "If applied, this commit will …", the test in
+  https://cbea.ms/git-commit/#imperative.
+- Start the subject with the verb. The Git project puts an area such
+  as `doc:` first; these repositories leave the area out, so the
+  subject reads as one sentence after "If applied, this commit will".
+- Start the subject with a lowercase letter, as the Git project does
+  after its area. Beams' guide capitalises it; these repositories
+  follow Git.
+- End the subject with its last word, not a full stop. Aim for 50
+  characters. 72 is the limit.
+- When a commit does more than one thing, add a body after one blank
+  line. The body says what changed and why.
+- A release commit that `make patch`, `make minor` or `make major`
+  writes keeps its own form, such as `minor: v0.27.0`.
+
+The `commit-msg` hook in `tools/git-hooks/` checks each message before
+git makes the commit. `make install` turns it on. Every app holds the
+same copy as the workspace, so an app that is cloned alone still has
+it. To change the hook, change the workspace copy, run
+`sh tools/testCommitMsgHook.sh`, and copy the hook into every app.
+`make check-hooks` fails when a copy is missing or differs, or when
+the hooks are off in a repository.
+
+Git writes some messages itself, and they break the rule: a merge
+commit's `Merge branch …` and a revert's `Revert "…"`. Merge with
+`git merge --ff-only` where you can, or give the merge commit a
+message by the rule. `git revert` and `git cherry-pick` do not run the
+hook, so reword their commit with `git commit --amend`, which does. A
+commit made on GitHub, by a workflow, by Renovate or by the merge
+button, never meets the hook.
+
 ## The name
 
 The product is named Govbase. Write `Govbase` in text, titles,
@@ -97,7 +137,9 @@ or a file path. Never write `GovBase` or any other spelling.
 - An `AGENTS.md` at the app root with that app's rules. No
   `CLAUDE.md`.
 - A `Makefile` at the app root with these targets:
-  - `install` installs dependencies.
+  - `install` installs dependencies and runs `hooks`.
+  - `hooks` turns on the git hooks in `tools/git-hooks/`, with the
+    `commit-msg` hook among them.
   - `check` runs format check, lint, type check, and tests. It exits
     non-zero on any failure.
 - One `README.md` at the app root is the only documentation. The
@@ -110,7 +152,9 @@ or a file path. Never write `GovBase` or any other spelling.
 2. Add its folder name to `REPOS` in the `Makefile`.
 3. Add a row to the table above.
 4. Give it an `AGENTS.md`, a `README.md`, and a `Makefile` with
-   `install`, `check`, and `check-docs`.
+   `install`, `hooks`, `check`, and `check-docs`.
+5. Copy `tools/git-hooks/commit-msg` from the workspace into it, and
+   run `make install` in it.
 
 ## Workspace commands
 
@@ -118,9 +162,11 @@ or a file path. Never write `GovBase` or any other spelling.
 make clone           clone any app repo that is missing
 make pull            git pull in every app folder
 make status          git status in every app folder
-make install         run make install in every app folder
-make check           run check-agents, then make check in every app
+make install         run make hooks, then make install in every app folder
+make hooks           turn on the commit-msg hook in the workspace repository
+make check           run check-agents and check-hooks, then make check in every app
 make check-agents    fail if a CLAUDE.md hides the AGENTS.md files
+make check-hooks     fail if a commit-msg hook is wrong, missing, different or off
 ```
 
 A target only touches app folders that exist on disk, so you can
