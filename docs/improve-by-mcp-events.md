@@ -146,9 +146,18 @@ the variety.
 
 ### The record of checks
 
-The Worker keeps one row for each check in the D1 table
-`improve_checks`. It makes the table when it does not exist. It saves
-the row only after the local server took the event.
+The Worker keeps one row for each check in the table
+`improve_checks`. The table is in a D1 database of its own,
+`govbase-improve`, with the binding `IMPROVE_DB`. The Worker reads the
+councils, the meetings and the papers from the database `govbase`
+(binding `DB`), and it never writes to `govbase` for the improve loop.
+It makes the table when it does not exist. It saves the row only after
+the local server took the event.
+
+D1 cannot join two databases. So the Worker reads the papers of a pile
+from `govbase`, asks `govbase-improve` which of them have a check, and
+takes them out. A paper with a check under any council never comes
+back into a pile. The pile limit counts only the papers that are left.
 
 | Column | Holds |
 | --- | --- |
@@ -534,8 +543,11 @@ comes first.
 
 **Cloudflare and GitHub**
 
-6. Make the queue: `wrangler queues create govbase-improve`. The deploy
-   of the Worker fails while the queue is missing.
+6. Make the queue: `wrangler queues create govbase-improve`. Make the
+   database: `wrangler d1 create govbase-improve --jurisdiction eu`, and
+   put its id in `database_id` of the binding `IMPROVE_DB` in
+   `wrangler.jsonc`, in place of the placeholder. The deploy of the
+   Worker fails while the queue or the database is missing.
 7. Make the R2 notification:
    `wrangler r2 bucket notification create govbase --event-type object-create --queue govbase-improve --prefix documents/ --suffix .md --jurisdiction eu`.
 8. Make a tunnel with a fixed address. It needs a domain on Cloudflare.
