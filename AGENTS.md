@@ -14,6 +14,7 @@ documents.
 | `apps/site`             | site              | TypeScript, on Bun, with Astro    |
 | `apps/mcp`              | mcp               | TypeScript, on Cloudflare Workers |
 | `apps/pipeline-workers` | pipeline-workers  | TypeScript, on Cloudflare Workers |
+| `apps/mcp-internal`     | mcp-internal      | TypeScript, on Bun                |
 
 Each app folder is its own git repository. The workspace repository
 ignores them. The workspace tracks this file, `README.md`, `Makefile`,
