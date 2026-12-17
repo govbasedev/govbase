@@ -95,7 +95,9 @@ For a council, the Worker counts:
 - **Window papers:** the council's papers whose meeting date is in the
   window, whose parse is finished, and whose position is 1 or more. The
   meeting page itself, at position 0, is not a paper. A meeting with no
-  date is not in the window.
+  date is not in the window. A meeting dated after today is in the
+  window, because a council often publishes an agenda before the
+  meeting.
 - **Checks in the window:** the council's checks of the last 30 days.
 - **The gap:** the window papers divided by 2, rounded up, and at
   least 1.
@@ -177,6 +179,12 @@ the code.
 | `IMPROVE_PILE_MOST_PAPERS` | `50` | The most papers of a pile that the Worker reads. |
 | `IMPROVE_RETRY_WAIT_IN_SECONDS` | `900` | The wait before a message is tried again. At most 43,200 (12 hours). |
 | `IMPROVE_REQUEST_TIME_LIMIT_IN_SECONDS` | `10` | The most time for one request to the local server. |
+| `IMPROVE_FIX_RETRY_WAIT_IN_SECONDS` | `3600` | The wait before a fix message is tried again. With 100 tries, a fix waits about four days for the Mac. |
+| `IMPROVE_MOST_TRIES` | `100` | The tries of a message, the same as `max_retries` of the queue. The last try logs `Fix lost: <n>` or `Report lost: <documentId>`. |
+| `IMPROVE_ROW_WAIT_IN_SECONDS` | `300` | The wait when the paper of a message has no finished row in D1 yet. |
+| `IMPROVE_ROW_MOST_TRIES` | `6` | The tries for that row. Then the message is acknowledged, because the parse of the paper failed. |
+| `IMPROVE_TITLE_MOST_CHARACTERS` | `1000` | The Worker cuts a paper title and a meeting title to this length. |
+| `IMPROVE_APPROVER_LOGINS` | the owner's GitHub login | The people whose label `implement` starts a fix. |
 | `IMPROVE_REPORT_URL` | the tunnel address | Where report events go. |
 | `IMPROVE_FIX_URL` | the tunnel address | Where fix events go. |
 | `IMPROVE_APPROVAL_LABEL` | `implement` | The label that approves a fault report. |
@@ -207,6 +215,7 @@ messages of one council never race. The queue settings are
 
 | Case | What the Worker does |
 | --- | --- |
+| The paper of the message has no finished row in D1 yet | Try again after `IMPROVE_ROW_WAIT_IN_SECONDS`, at most `IMPROVE_ROW_MOST_TRIES` times, then acknowledge. The parse step writes the file to R2 before it saves the row. |
 | A paper of a council that is not due | Acknowledge, log. |
 | The day has 30 checks | Try again at the start of the next UTC day. A wait is at most 12 hours, so a long wait comes in two steps. |
 | The local server is not ready | Try again after `IMPROVE_RETRY_WAIT_IN_SECONDS`. In one batch, only one message of each council waits. The others are acknowledged, because the pile comes from D1, not from the message. |
@@ -215,8 +224,9 @@ messages of one council never race. The queue settings are
 | A key that is not a parsed text, or a key in a sub-folder of `documents/` | Acknowledge. |
 
 Before it reads a pile, the Worker asks the local server if it is
-ready. So a Mac that is off costs no reads of R2. In one batch it asks
-only once. A fix message has no ready check and no daily limit.
+ready. So a Mac that is off costs no reads of R2. After one "not
+ready" answer, it asks no more in that batch. A fix message has no
+ready check and no daily limit.
 
 A paper is new after a check when its parse run started after the
 check. `documents.ok_run_id` holds the start of the parse run, not the
@@ -228,8 +238,8 @@ The Worker finds the meeting of a paper by `links.document_id`. The
 pipeline makes the index `links_by_document` for it, at the start of a
 list run. In the chain, the list step runs before the parse step, so
 the index is there before the first paper message. A paper that
-meetings of several councils link belongs to the council of its newest
-meeting.
+meetings of several councils link starts work for the council of its
+newest meeting, and it can be in the pile of each of those councils.
 
 ### The signed POST
 
@@ -237,10 +247,12 @@ The Worker sends each event as `POST <address>/events`, signed by the
 Standard Webhooks rules:
 
 - `webhook-id`: the event id, a UUID made from a SHA-256 of a fixed
-  text. For a report the text holds the id of the queue message and the
-  document id. For a fix it holds the issue number and the id of the
-  GitHub delivery. So a resend of the same event has the same id, and
-  the local server answers `409`. It never makes a second issue.
+  text. For a report the text is `report:` and the document id. A
+  paper is checked once at most, so its id never changes, whatever
+  message picks it. For a fix the text holds the issue number and the
+  id of the GitHub delivery. So a resend of the same event has the same
+  id, the local server answers `409`, and the Worker keeps one row. It
+  never makes a second issue.
 - `webhook-timestamp`: the time in seconds since 1970.
 - `webhook-signature`: `v1,` and the base64 HMAC-SHA256 of
   `<webhook-id>.<webhook-timestamp>.<body>`. The key is the bytes of
@@ -295,8 +307,10 @@ The local server answers:
 The local server checks in this order: size, signature, event id, body,
 session. It keeps an event id only after it answered `202`.
 
-`GET <address>/ready` answers `200` when a session listens and has room
-for one more piece of work, and `503` when not.
+`GET <address>/ready?eventType=improve.report_due` answers `200` when a
+session listens for that event and has room for one more piece of work,
+and `503` when not. The Worker asks it before each pile. After one
+`503`, it asks no more in that batch.
 
 ### The GitHub webhook
 
@@ -307,10 +321,16 @@ message only when:
 - the action is `labeled`, and the label is `IMPROVE_APPROVAL_LABEL`;
 - the issue has the label `IMPROVE_FAULT_LABEL`;
 - the repository is `IMPROVE_REPOSITORY`;
-- the sender is a person (`sender.type` is `User`).
+- the sender is a person (`sender.type` is `User`) whose login is in
+  `IMPROVE_APPROVER_LOGINS`.
 
 It then puts a fix message on the queue and answers `200`. Any other
-message gets `200` and nothing else. A wrong signature gets `401`.
+message gets `200` and nothing else. A label from a login that is not
+in the list also gets an error line. A wrong signature gets `401`.
+
+The list of logins matters because a session on the Mac works with the
+owner's GitHub access. The skills forbid a session to change a label,
+and only an approver's label starts a fix.
 
 ### The secrets of the Worker
 
@@ -339,8 +359,12 @@ The only delivery is push (`events/stream`). The server offers no poll
 and no webhook. The setting `GOVBASE_EVENT_TYPES` names the events that
 one computer offers. The VPS will offer only `improve.report_due`.
 
-The server holds an event in memory until a session takes it. It keeps
-no event across a restart: the Worker tries again.
+The server answers `202` only when an open session takes the event.
+It keeps no event across a restart. An event that got no `202` comes
+again from the Worker. An event that got `202` counts as a check, so a
+session that stops before it ends the work loses that check. The
+skills end the work on every error: `mark_paper_clean` with
+`isUnreadable` for a report, and `finish_fix` with `failed` for a fix.
 
 ### Work at once
 
@@ -467,8 +491,9 @@ Mac, in the worktree of the fix.
   paths, keep the word edits and the time of the control set under
   their limits, and keep the corpus under its size. When `checkId`
   names a check, the faults of that check must drop on the work set.
-  When `checkId` is null, the parsed text of every work paper must
-  change.
+  When `checkId` is null, or the SDK finds no fault of the named check
+  in the work set before the fix, the parsed text of every work paper
+  must change. `gate.json` says which of the two rules ran.
 
 The gate runs in Docker, so the code of a fix gets no key, no other
 file of the Mac, and no network apart from the package registry.
@@ -517,7 +542,8 @@ comes first.
    `IMPROVE_FIX_SECRET`, and in the env file of the local server as
    `GOVBASE_EVENT_SECRET`.
 10. Set `IMPROVE_REPORT_URL` and `IMPROVE_FIX_URL` in `wrangler.jsonc`
-    to the tunnel address.
+    to the tunnel address, and `IMPROVE_APPROVER_LOGINS` to the GitHub
+    login of each person who may approve a fault report.
 11. In GitHub, add a webhook to `parser-sdk`: the address
     `https://<worker address>/github`, the event `Issues` only, the
     content type `application/json`, and a secret. Put the same secret
@@ -610,6 +636,10 @@ Open points of the content step:
   `leastFaultDrop`.
 - Run the Docker gate once by hand. Docker cannot run where it was
   built, so only its parts have tests.
+- The Docker gate mounts the git folder of the owner's `parser-sdk`
+  checkout, read-only. Keep any token out of its `.git/config`.
+- A Claude Code permission rule that stops `gh issue edit`, `gh label`
+  and `gh api` in the sessions, as a second guard after the skills.
 - Keep the papers of the benchmark list out of the pile. The Worker
   cannot read `benchmark.json` today, so a session can report a paper
   that also measures the fixes, and a fix can be tuned to that paper.
