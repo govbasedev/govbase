@@ -620,6 +620,11 @@ Open points of the content step:
   of words with a sample. A news site that is a source in D1 is
   fetched only through the deployed browser or relay.
 - What the site shows of an article, and how the publish step runs.
+- Recent news only. The content step writes stories of recent meetings
+  only. It does nothing for the papers of a long range run, such as
+  `cloud:period`, which parses the papers of past periods. Those papers
+  also land in R2 and put messages on the queue, so the Worker must
+  know a long range run and skip its papers.
 
 ### The improve loop
 
