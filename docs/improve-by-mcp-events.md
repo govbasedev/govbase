@@ -546,8 +546,12 @@ comes first.
 6. Make the queue: `wrangler queues create govbase-improve`. Make the
    database: `wrangler d1 create govbase-improve --jurisdiction eu`, and
    put its id in `database_id` of the binding `IMPROVE_DB` in
-   `wrangler.jsonc`, in place of the placeholder. The deploy of the
-   Worker fails while the queue or the database is missing.
+   `wrangler.jsonc`, in place of the placeholder
+   `replace-with-the-id-of-govbase-improve`. The Worker makes the table
+   itself. The deploy fails while the queue is missing, and is expected
+   to fail while the database id is wrong. If it does not fail, each
+   paper message fails at the table until it is lost. So do this step
+   first.
 7. Make the R2 notification:
    `wrangler r2 bucket notification create govbase --event-type object-create --queue govbase-improve --prefix documents/ --suffix .md --jurisdiction eu`.
 8. Make a tunnel with a fixed address. It needs a domain on Cloudflare.
