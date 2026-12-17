@@ -215,7 +215,7 @@ This is pipeline work. Read `apps/pipeline/AGENTS.md` first. The
 pipeline README gets a section **Embed** when the step is built.
 
 **Where it runs.** After `ocr`: `list`, `read`, `parse`, `ocr`,
-`embed`, `content`, `improve`. Both `cloud:run` and `cloud:period` run
+`embed`, `content`. Both `cloud:run` and `cloud:period` run
 it, so it runs after every run. `dev:step` runs it on its own.
 
 **Which papers are due.** The step keeps one row for each embedded

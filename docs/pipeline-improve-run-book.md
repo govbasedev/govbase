@@ -1,162 +1,118 @@
 # Improve loop run book
 
-Do the sections in order.
+These are the steps that a person follows to use the measures of the
+improve loop. Do the sections in order.
 
-## What changed since run mbnn8 (13 Dec 2026, 11:35 UTC)
+- The set-up of the loop itself is **The owner's steps** in
+  `docs/improve-by-mcp-events.md`. Do it first.
+- The measures are in `docs/pipeline-improve-step-measures.md`.
 
-Pushed:
-
-- Workspace: column rule, MCP spec plan, hooks for the MCP secrets file.
-- Pipeline: singular column names. You changed the D1 tables.
-- mcp: agent hooks, CI check, column names.
-- All eight repositories: reworded commit messages.
-
-On `main`: one squash commit in the pipeline (`1e8d090`, benchmark
-config, three store tools), pushed, and one in parser-sdk (`a29fc38`,
-the ten measures), not pushed. Branch `improve-data` in parser-sdk,
-empty, not pushed.
-
-The squash commits hold my review fixes. Each has unit tests, and the
-section named tests it in a real run:
-
-1. Benchmark numbers count only papers that both versions read, so a
-   timeout on one side cannot flip the result. Section 6.
-2. The question drafter stops on a bad key, skips a flagged paper, and
-   keeps its drafts. It and the search test retry a lost connection.
-   Section 6.
-3. `improve:data:save` saves on the newer copy of `improve-data` and
-   prints git's error. Section 5.
-4. A seeded run record names the commit on GitHub. A later
-   `improve-seeded.yml` run.
-5. Workflows read issues with no search delay, re-run failed jobs,
-   keep manual benchmark runs apart, and stop the agent if it can read
-   the event file. Section 7.
-6. The paper sample stops on a bucket outage. Four store tools explain
-   a missing or broken config. Section 5.
+A clean `main` is a `main` branch with no change that is not committed.
 
 ## 1. Tools
 
-Install `gh` (`brew install gh`, `gh auth login`). Start Docker
-Desktop. `gcloud config list` must show the project and region.
+On the Mac:
 
-## 2. Check
+- Install `gh`: `brew install gh`, then `gh auth login`.
+- Install Docker Desktop, and start it. The gate of a fix runs in
+  Docker.
+- Install Bun. The workflows and the Docker gate use Bun 1.4.2.
 
-Run `make check` on `main` in `apps/pipeline`, then in
-`apps/parser-sdk`. Good: all tests pass (pipeline 729, SDK 707).
+## 2. GitHub settings of parser-sdk
 
-Then `make check` in the workspace root. It also tests the column
-rename and the MCP hooks.
+In Settings, Secrets and variables, Actions, check that each secret
+exists. Add each one that does not.
 
-## 3. Start checks
+| Secret | What it is | Used by |
+| --- | --- | --- |
+| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | An R2 API token that can only read the bucket `govbase`. | `benchmark.yml`, `improve-gold.yml`, `improve-questions.yml` |
+| `OPENROUTER_API_KEY` | An OpenRouter API key with a credit limit. | `improve-questions.yml` |
+| `JEV_API_KEY` | A TypeSafe API key for the model Jev. With no key, the model judge does not run. | `benchmark.yml` |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | A Cloudflare account id, and an API token that can run Workers AI. With none, the search test does not run. | `benchmark.yml` |
 
-With `startChecks: []`, as in both configs, the agent never starts.
-Each improve run marks every current paper as checked, even when it
-starts nothing, so set the checks first. Use one path: cloud and local
-share the dev D1.
-
-**Cloud.** Add to the secret `govbase-pipeline-dev-config`:
-
-```
-improve:
-  startChecks: [stack, repeat, long, thin, oversize, unsplit, shred]
-secrets:
-  improve:
-    startToken: <GitHub token, Actions write on parser-sdk>
-```
-
-```
-gcloud secrets versions access latest --secret=govbase-pipeline-dev-config > ~/c.yaml
-gcloud secrets versions add govbase-pipeline-dev-config --data-file=$HOME/c.yaml
-rm ~/c.yaml
-```
-
-Edit the file between the first two commands.
-
-**Local.** Copy the whole `improve:` part of
-`config/development/config.yaml` into `config/local/config.yaml`, then
-set `startChecks`. A local part replaces the committed part.
-
-## 4. GitHub settings of parser-sdk
-
-In Settings, Secrets and variables, Actions:
-
-- Add secrets `JEV_API_KEY` (model judge), `CLOUDFLARE_ACCOUNT_ID` and
-  `CLOUDFLARE_API_TOKEN` (search test), `IMPROVE_APP_PRIVATE_KEY`.
-- Check that the `R2_*` secrets and `OPENROUTER_API_KEY` exist.
-- Add variables `IMPROVE_WRITES_ISSUES` = `true` (else no proposal
-  issue opens) and `IMPROVE_APP_ID`.
+`improve-scoreboard.yml` needs no secret. No workflow reads a variable.
 
 Also:
 
-- Install a GitHub App on parser-sdk with Contents and Pull requests
-  write. It opens the pull requests.
-- Make the label `implement`.
-- Close each open `sdk-improvement` issue as "not planned".
+- The labels `parser-fault`, `implement` and `undone` are step 5 of the
+  owner's steps. The workflows make the labels `improve-gold` and
+  `improve-ledger` themselves.
+- The first run of `improve-scoreboard.yml`, or of the benchmark of a
+  release, makes the issue "Improve ledger". Pin it. No workflow pins
+  it.
 
-## 5. Push, in this order
+## 3. Fill the measures
 
-1. Pipeline: pushed. Check that the deploy job of `check.yml` is green:
-   the new SDK refuses lists from old jobs.
-2. Pipeline: `PIPELINE_ENV=development bun run store:read-paper-sample
-   -- $HOME/benchmark.json`. Good: "The list holds N papers".
-3. parser-sdk: `bun run improve:data:save benchmark.json
-   $HOME/benchmark.json`, then `git push origin improve-data`. "Join
-   them" means the two copies differ: run the command it prints.
-4. parser-sdk: `git push origin main`.
+Do this after the owner's steps. Step 3 there puts the first benchmark
+list on the data branch.
 
-## 6. Test the chain and fill the measures
+1. **The benchmark list.** Make it again after each change of
+   `parserBenchmark` in the pipeline config.
+   1. In `apps/pipeline`: `PIPELINE_ENV=development bun run
+      store:read-paper-sample -- $HOME/benchmark.json`. Good: "The list
+      holds N papers".
+   2. In `apps/parser-sdk`: `bun run improve:data:save benchmark.json
+      $HOME/benchmark.json`, then `git push origin improve-data`.
+      "Join them first" means that the two copies of the branch
+      differ: run the command that it prints.
+2. **The gold set.** Run `improve-gold.yml` in the Actions tab. In each
+   `improve-gold` issue, tick each real heading. Write each heading
+   that the list does not have between the two marks of the sheet.
+   Then tick the last box.
+3. **The questions.** Run `improve-questions.yml`. Download and unzip
+   the artifact `questions-<run id>`. Remove the poor questions. Then,
+   in `apps/parser-sdk`: `bun run improve:data:save questions.json
+   <file>`, then `git push origin improve-data`.
+4. **A first benchmark run.** Run `benchmark.yml` by hand, with `base`
+   the newest release tag and `head` `main`.
 
-1. Pipeline: `bun run cloud:run` (list, read, parse, OCR). It tests the
-   column rename in the cloud and gives the improve step new papers.
-   Each step must end with no error.
-2. Run `improve-gold.yml` in the Actions tab. In each `improve-gold`
-   issue, tick the real headings, then the last box.
-3. Run `improve-questions.yml`. Download and unzip the artifact
-   `questions-<run id>`. Remove poor questions. Then `bun run
-   improve:data:save questions.json <file>` and
-   `git push origin improve-data`.
-4. Run `benchmark.yml`, base `a896dca`, head `main`.
+Good, in the Summary of the `report` job: a passed self-test, the rows
+"Papers read" and "Papers that both versions read", and the lines of
+the gold set, the model judge and the search test. A line that says
+"Not run" means a missing secret or a missing data file. When no
+reader of the SDK changed between the two versions, expect `same`.
 
-Good, in the `report` job Summary: "Benchmark: `same`" (no parser
-change), a passed self-test, the rows "Papers read" and "Papers that
-both versions read", and gold, judge and search lines. A missing line
-means a missing secret or data file.
+## 4. Approve, measure and merge a fix
 
-## 7. Run the improve step
+A session must be open on the Mac, as the owner's steps 14 and 15 say.
 
-Pipeline: `bun run cloud:step:improve`. One agent run can spend up to
-20 US dollars.
+1. A fault report is an issue with the label `parser-fault`. Read it.
+   To approve it, add the label `implement`. To decline it, close it as
+   "not planned".
+2. After an approval, a session writes the fix on the branch
+   `fix/issue-<n>`. It tests the fix with the gate in Docker. When the
+   gate passes, the session opens a pull request, and writes the result
+   as a comment on the issue. When the gate fails, the comment gives
+   the rules that failed, and no pull request opens.
+3. `benchmark.yml` starts on the pull request when the fix changes
+   `src/`, `package.json` or `bun.lock`. Otherwise, run it by hand,
+   with `base` `main` and `head` the branch `fix/issue-<n>`.
+4. Read the report comment.
+   - `better`: no guard failed, and the faults or a share of words
+     fell. The fix helped.
+   - `same`: nothing moved.
+   - `worse`: a guard failed or a number rose, and the job fails.
+   - A failed self-test means that you cannot trust the result.
+5. Tick each wrong heading change, then tick the last box. This builds
+   the truth set. Tick the newest report: the benchmark deletes its
+   older reports that have no tick.
+6. Merge only on `better` with a passed self-test.
+7. When a merged fix later proves wrong, add the label `undone` to its
+   fault report.
 
-Good: the log line "Improve agent started for the checks: …", then an
-`improve-propose` run with a green agent job, one comment on the one
-issue "Improve ledger" (pin it), and one `sdk-improvement` issue for
-each proposal that passed the gate.
+## 5. Release and reach
 
-"Improve agent not started" means no start token. No agent line means
-no start check (section 3) or no new paper (section 6 step 1).
-
-## 8. Accept and measure a change
-
-1. Accept a proposal with the label `implement`. Decline it by closing
-   it as "not planned".
-2. `improve-implement.yml` opens a pull request. `benchmark.yml` starts
-   on it when the patch touches `src`, `package.json` or `bun.lock`.
-   Otherwise run it by hand, with the pull request branch as head.
-3. Read the report comment. `better` means no guard failed, and the
-   faults or a share of words fell: the change helped. `same` means
-   nothing moved. `worse` means a guard failed or a number rose, and
-   the job fails. A failed self-test makes the result worthless.
-4. Tick each wrong heading change, then the last box. This builds the
-   truth set.
-5. Merge only on `better` with a passed self-test.
-
-## 9. Release and reach
-
-1. parser-sdk, clean `main`: `make minor`, `git push origin main`. The
-   benchmark report of the tag goes on the ledger.
-2. Pipeline, clean `main`, parser-sdk at the tag: `make bump-sdk`,
-   `git push origin main`.
-3. After new parses: `PIPELINE_ENV=development bun run
-   store:read-release-reach`.
-4. Grafana board "pipeline-improve", panel "Fault rate by SDK version".
-   If it is missing, import `grafana/dashboards/pipeline-improve.json`.
+1. In `apps/parser-sdk`, on a clean `main`: `make minor`, then
+   `git push origin main`. The push carries the tag. When a fix
+   changed the markdown of a document, the release is major: use
+   `make major` in place of `make minor`. The `AGENTS.md` of
+   `parser-sdk` has this rule. The tag starts `benchmark.yml`. It puts
+   its report on the ledger issue, and then starts
+   `improve-scoreboard.yml`.
+2. In `apps/pipeline`, on a clean `main`, with `apps/parser-sdk` on the
+   new tag: `make bump-sdk`, then `git push origin main`. A push to
+   `main` of the pipeline deploys it.
+3. After new parses, in `apps/pipeline`: `PIPELINE_ENV=development bun
+   run store:read-release-reach`. A document is parsed once. So a
+   release reaches an old document only after
+   `store:remove-document-rows`.

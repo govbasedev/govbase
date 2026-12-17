@@ -225,7 +225,9 @@ count as new for that check, and a council gets at most one check in
 one parse run.
 
 The Worker finds the meeting of a paper by `links.document_id`. The
-pipeline makes the index `links_by_document` for it. A paper that
+pipeline makes the index `links_by_document` for it, at the start of a
+list run. In the chain, the list step runs before the parse step, so
+the index is there before the first paper message. A paper that
 meetings of several councils link belongs to the council of its newest
 meeting.
 
@@ -539,7 +541,10 @@ comes first.
 17. Delete the Grafana dashboard `pipeline-improve` and the alerts
     `pipeline-improve-start-failing` and
     `pipeline-improve-escalation-lost`, and the Linear team `Improve`.
-    The old `improve` rows of the D1 table `runs` stay as old data.
+    In `parser-sdk`, delete the secret `IMPROVE_APP_PRIVATE_KEY`, the
+    variables `IMPROVE_WRITES_ISSUES` and `IMPROVE_APP_ID`, and the
+    GitHub App that they name. The `improve` rows of the D1 table
+    `runs` stay as old data.
 
 ## Left to do
 
@@ -600,3 +605,6 @@ Open points of the content step:
   `leastFaultDrop`.
 - Run the Docker gate once by hand. Docker cannot run where it was
   built, so only its parts have tests.
+- Keep the papers of the benchmark list out of the pile. The Worker
+  cannot read `benchmark.json` today, so a session can report a paper
+  that also measures the fixes, and a fix can be tuned to that paper.
