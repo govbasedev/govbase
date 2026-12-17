@@ -64,8 +64,12 @@ in this build.
 12. The local server pushes the event `improve.fix_approved`.
 13. The session starts a turn. The skill `improve-fix` tells it what to
     do. It reads the issue with the tool `read_fix_request`, writes the
-    fix in a worktree of `parser-sdk`, and tests it with the gate. The
-    tool `finish_fix` writes the result as a comment on the issue.
+    fix in a worktree of `parser-sdk` on the branch `fix/issue-<n>`,
+    and tests it with the gate, see **The gate on a local fix**.
+14. When the gate passes, the session pushes the branch, and the tool
+    `finish_fix` opens a pull request and writes the result as a
+    comment on the issue. When the gate fails, `finish_fix` writes the
+    rules that failed as a comment. A person merges the pull request.
 
 ### Where each part runs
 
@@ -325,7 +329,7 @@ older than `GOVBASE_WORK_EXPIRY_IN_MINUTES` counts as ended.
 | `save_fault_report` | Makes a GitHub issue in `parser-sdk` with the label `parser-fault` and a hidden data block, and ends the work of the document. |
 | `mark_paper_clean` | Logs that the paper has no fault, and ends the work of the document. |
 | `read_fix_request` | Reads an approved issue, its comments and its data block, and copies its paper from R2. |
-| `finish_fix` | Writes the result of a fix as a comment on the issue, and ends the work of the issue. |
+| `finish_fix` | Opens a pull request when the gate passed, writes the result of the fix as a comment on the issue, and ends the work of the issue. |
 
 ### Skills
 
@@ -365,20 +369,67 @@ The proof of 2026-12-17 showed what a session needs to get events:
 
 ## What leaves the improve loop
 
-These parts are deleted, because the path above replaces them:
+The path above replaces the old start of the improve loop. Each tool of
+the old loop goes, changes or stays.
 
-- The improve step of the pipeline, its config part `improve`, and the
-  commands `dev:step:improve`, `dev:step:local:improve` and
-  `cloud:step:improve`.
-- The workflows `improve-propose.yml` and `improve-implement.yml` of
-  `parser-sdk`.
-- The commands `improve:local:propose` and `improve:local:implement` of
-  `parser-sdk`.
-- The review of sections in the Linear team `Improve`, and the address
-  `POST /linear/improve` of the Worker.
+### What goes
 
-The gate and the benchmark stay. The gate tests each fix before it
-becomes a pull request.
+| App | What goes |
+| --- | --- |
+| `pipeline` | The improve step, its store, its start call, its Linear review issue, its config part `improve`, its dashboard and alerts, and the commands `dev:step:improve`, `dev:step:local:improve`, `cloud:step:improve`, `store:read-review-report` and `store:read-review-labels`. |
+| `parser-sdk` | The workflows `improve-propose.yml` and `improve-implement.yml`, the action `improve-agent`, the commands `improve:local:propose`, `improve:local:implement` and `improve:try`, and the tools that only they used: the start list, the agent bundle, the agent prompts and the proposal helpers. |
+| `pipeline-workers` | The address `POST /linear/improve`, the review of sections in the Linear team `Improve`, and the escalation of a review to GitHub. |
+
+### What changes
+
+| App | What changes |
+| --- | --- |
+| `parser-sdk` | The gate reads a fix folder of the local server, not a run of the improve step. See **The gate on a local fix**. |
+| `parser-sdk` | The tools that counted the issues and pull requests of the old loop (the run record, the scoreboard, the seeded measure, the truth labels) count the new issues, labels and branches, or go when they cannot. The Linear review labels go: nobody makes them now. |
+| `pipeline` | The paper sample (`store:read-paper-sample`) takes its limits and its gate values from the config part `parserBenchmark`, and writes them into `benchmark.json`. |
+| `pipeline-workers` | The Worker reads the queue, picks papers and keeps the table `improve_checks`. |
+
+### What stays
+
+- The benchmark of the parser SDK, its workflows, its data branch
+  `improve-data` and its measures.
+- The tools that the gate and the benchmark share: the replay, the
+  measure of a proposal, the word changes, the patch rules, the release
+  plan.
+- The Linear review board of the pipeline and `POST /linear` of the
+  Worker. The content step uses them.
+
+### The gate on a local fix
+
+The gate tests a fix before it becomes a pull request. It runs on the
+Mac, in the worktree of the fix.
+
+- **The fix folder.** The tool `read_fix_request` writes it:
+  `issue.json` with the issue, its comments and its data block; the
+  real paper of each document as `raw/<documentId>.body` and
+  `raw/<documentId>.json`; and the parsed text as
+  `parsed/<documentId>.md`.
+- **The proposal folder.** The session writes `patch.diff` and
+  `proposal.json` (`title`, `checkId`, `cause`, `rule`). `checkId` is
+  one of the fault checks of the parser SDK, or null for a fault that
+  no check finds.
+- **The values.** The gate reads its values from `benchmark.json` on
+  the data branch `improve-data`. The pipeline writes them there from
+  `parserBenchmark`: `leastFaultDrop`, `leastFaultDocuments`,
+  `mostCorpusFileBytes`, `mostSlowerShare`, `mostWordEdits`,
+  `replayWaitInSeconds` and the seven limits.
+- **The sets.** The work set is the papers of the issue. The control
+  set is the random papers of the benchmark list. The gate copies their
+  real papers from R2 once.
+- **The rules.** The fix must pass `make check`, touch only allowed
+  paths, keep the word edits and the time of the control set under
+  their limits, and keep the corpus under its size. When `checkId`
+  names a check, the faults of that check must drop on the work set.
+  When `checkId` is null, the parsed text of every work paper must
+  change.
+
+The section **The gate on a local fix** of the `parser-sdk` README
+gives the commands.
 
 ## The owner's steps
 
@@ -407,7 +458,11 @@ Do these in order, after the branches are merged.
    deployed. The config refuses a part that it does not know, so every
    step stops at startup while the part is there.
 10. Deploy the Worker by a push to `main` of `pipeline-workers`.
-11. Start the session:
+11. Make `benchmark.json` again, because the gate needs its new values:
+    `bun run store:read-paper-sample` in `apps/pipeline`, then
+    `bun run improve:data:save` in `apps/parser-sdk`, then push the
+    branch `improve-data`.
+12. Start the session:
     `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude`,
     and ask it to subscribe to `improve.report_due` and
     `improve.fix_approved`.
