@@ -356,7 +356,8 @@ older than `GOVBASE_WORK_EXPIRY_IN_MINUTES` counts as ended.
 | `read_paper` | Copies the parsed text, the scan words (when they exist) and the real paper of one document from R2 to the work folder, and gives their paths and facts. |
 | `save_fault_report` | Makes a GitHub issue in `parser-sdk` with the label `parser-fault` and a hidden data block, and ends the work of the document. |
 | `mark_paper_clean` | Logs that the paper has no fault, and ends the work of the document. |
-| `read_fix_request` | Reads an approved issue, its comments and its data block, and copies its paper from R2. |
+| `read_fix_request` | Reads an approved issue, its comments and its data block, copies its paper from R2 to the fix folder, and makes the try folder. |
+| `fetch_control_papers` | Copies the random papers of the benchmark list from R2 to the control folder of the gate, so the session needs no R2 key. It stops after a time limit, and the session calls it again until no paper is left. |
 | `finish_fix` | Opens a pull request when the gate passed, writes the result of the fix as a comment on the issue, and ends the work of the issue. |
 
 ### Skills
@@ -381,6 +382,8 @@ an env file outside git.
 | `GOVBASE_WORK_FOLDER` | Where `read_paper` puts its files. |
 | `GOVBASE_R2_ENDPOINT`, `GOVBASE_R2_BUCKET`, `GOVBASE_R2_ACCESS_KEY_ID`, `GOVBASE_R2_SECRET_ACCESS_KEY` | Read access to the R2 bucket `govbase`. |
 | `GOVBASE_GITHUB_TOKEN`, `GOVBASE_GITHUB_REPOSITORY`, `GOVBASE_FAULT_LABEL` | Issues in `parser-sdk`. |
+| `GOVBASE_PARSER_SDK_FOLDER` | The checkout of `parser-sdk` where a fix starts. The work folder must be outside it. |
+| `GOVBASE_TOOL_TIME_LIMIT_IN_SECONDS` | The most time of one call of `fetch_control_papers`. |
 | `GOVBASE_LOG_FILE` | The log file. The server never writes a log to stdout, which is the protocol channel. |
 
 ### What a session needs
@@ -456,8 +459,10 @@ Mac, in the worktree of the fix.
   `mostCorpusFileBytes`, `mostSlowerShare`, `mostWordEdits`,
   `replayWaitInSeconds` and the seven limits.
 - **The sets.** The work set is the papers of the issue. The control
-  set is the random papers of the benchmark list. The gate copies their
-  real papers from R2 once.
+  set is the random papers of the benchmark list, apart from the papers
+  of the issue. The tool `fetch_control_papers` copies their real
+  papers from R2 to `fix-<n>/control/` once, and the gate runs with no
+  R2 key.
 - **The rules.** The fix must pass `make check`, touch only allowed
   paths, keep the word edits and the time of the control set under
   their limits, and keep the corpus under its size. When `checkId`
