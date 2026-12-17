@@ -150,7 +150,7 @@ the row only after the local server took the event.
 
 | Column | Holds |
 | --- | --- |
-| `id` | A random UUID. |
+| `id` | The event id of the check (see **The signed POST**). |
 | `source_id` | The council. |
 | `document_id` | The paper. |
 | `file_type` | The file form. |
@@ -175,7 +175,8 @@ the code.
 | `IMPROVE_MEDIUM_MOST_WORDS` | `5000` | The most words of a `medium` paper. More is `long`. |
 | `IMPROVE_EARLY_LAST_PLACE` | `5` | The last position of an `early` paper. |
 | `IMPROVE_PILE_MOST_PAPERS` | `50` | The most papers of a pile that the Worker reads. |
-| `IMPROVE_RETRY_WAIT_IN_SECONDS` | `900` | The wait before a message is tried again. |
+| `IMPROVE_RETRY_WAIT_IN_SECONDS` | `900` | The wait before a message is tried again. At most 43,200 (12 hours). |
+| `IMPROVE_REQUEST_TIME_LIMIT_IN_SECONDS` | `10` | The most time for one request to the local server. |
 | `IMPROVE_REPORT_URL` | the tunnel address | Where report events go. |
 | `IMPROVE_FIX_URL` | the tunnel address | Where fix events go. |
 | `IMPROVE_APPROVAL_LABEL` | `implement` | The label that approves a fault report. |
@@ -196,22 +197,37 @@ The queue `govbase-improve` holds two kinds of message.
   that start with `documents/` and end with `.md` start work.
 - **A fix message** comes from the Worker itself, from `POST /github`.
   Its body is `{"messageType": "fix", "issueNumber": 123, "issueUrl":
-  "https://github.com/..."}`.
+  "https://github.com/...", "deliveryId": "..."}`. `deliveryId` is the
+  header `X-GitHub-Delivery`. It makes the event id, and it is not in
+  the POST to the local server.
 
 The consumer takes one batch at a time (`max_concurrency` 1), so two
-messages of one council never race.
+messages of one council never race. The queue settings are
+`max_batch_size` 10, `max_retries` 100 and `retry_delay` 900.
 
 | Case | What the Worker does |
 | --- | --- |
 | A paper of a council that is not due | Acknowledge, log. |
-| The day has 30 checks | Try again at the start of the next UTC day. |
-| The local server is not ready | Try again after `IMPROVE_RETRY_WAIT_IN_SECONDS`. |
+| The day has 30 checks | Try again at the start of the next UTC day. A wait is at most 12 hours, so a long wait comes in two steps. |
+| The local server is not ready | Try again after `IMPROVE_RETRY_WAIT_IN_SECONDS`. In one batch, only one message of each council waits. The others are acknowledged, because the pile comes from D1, not from the message. |
 | The local server took the event | Save the check row, acknowledge. |
 | An empty pile | Acknowledge, log. |
-| A key that is not a parsed text | Acknowledge. |
+| A key that is not a parsed text, or a key in a sub-folder of `documents/` | Acknowledge. |
 
 Before it reads a pile, the Worker asks the local server if it is
-ready. So a Mac that is off costs no reads of R2.
+ready. So a Mac that is off costs no reads of R2. In one batch it asks
+only once. A fix message has no ready check and no daily limit.
+
+A paper is new after a check when its parse run started after the
+check. `documents.ok_run_id` holds the start of the parse run, not the
+time of each paper. So the papers of the run that made a check never
+count as new for that check, and a council gets at most one check in
+one parse run.
+
+The Worker finds the meeting of a paper by `links.document_id`. The
+pipeline makes the index `links_by_document` for it. A paper that
+meetings of several councils link belongs to the council of its newest
+meeting.
 
 ### The signed POST
 
@@ -455,39 +471,75 @@ gives the commands.
 
 ## The owner's steps
 
-Do these in order, after the branches are merged.
+Do these in this order. A push to `main` of `pipeline` or
+`pipeline-workers` deploys at once, so each thing that a deploy needs
+comes first.
 
-1. In Cloudflare, make the queue:
-   `wrangler queues create govbase-improve`.
-2. Make the R2 notification:
+**The pipeline**
+
+1. Remove `improve` from the local config of the pipeline and from the
+   config secret `PIPELINE_CONFIG` of the cloud jobs: the part
+   `improve`, the part `secrets.improve`, and `improve` in
+   `run.steps`. A local part `parserBenchmark` must also get
+   `papersAtOnce`, `limits`, `leastFaultDrop`, `leastFaultDocuments`
+   and `mostCorpusFileBytes`. The config refuses a part that it does not
+   know, so every step stops at startup while an old part is there.
+2. Merge and push `improve/by-events` of `pipeline`.
+3. Make `benchmark.json` again, because the gate needs its new values:
+   `bun run store:read-paper-sample` in `apps/pipeline`, then
+   `bun run improve:data:save` in `apps/parser-sdk`, then push the
+   branch `improve-data`.
+
+**The parser SDK**
+
+4. Merge and push `improve/by-events` of `parser-sdk`, only after step
+   3. Its readers refuse a benchmark list without the new values.
+5. Make the labels `parser-fault`, `implement` and `undone` in
+   `parser-sdk`.
+
+**Cloudflare and GitHub**
+
+6. Make the queue: `wrangler queues create govbase-improve`. The deploy
+   of the Worker fails while the queue is missing.
+7. Make the R2 notification:
    `wrangler r2 bucket notification create govbase --event-type object-create --queue govbase-improve --prefix documents/ --suffix .md --jurisdiction eu`.
-3. Make a tunnel with a fixed address. It needs a domain on Cloudflare.
+8. Make a tunnel with a fixed address. It needs a domain on Cloudflare.
    Point it at `http://127.0.0.1:<GOVBASE_EVENT_PORT>` on the Mac.
-4. Make one event secret: `whsec_` and the base64 of 32 random bytes.
+9. Make one event secret: `whsec_` and the base64 of 32 random bytes.
    Put it in the Worker as `IMPROVE_REPORT_SECRET` and
    `IMPROVE_FIX_SECRET`, and in the env file of the local server as
    `GOVBASE_EVENT_SECRET`.
-5. Set `IMPROVE_REPORT_URL` and `IMPROVE_FIX_URL` in `wrangler.jsonc` to
-   the tunnel address.
-6. In GitHub, add a webhook to `parser-sdk` for the event `Issues`, to
-   `https://<worker address>/github`, with a secret. Put the same secret
-   in the Worker as `GITHUB_WEBHOOK_SECRET`.
-7. Make the labels `parser-fault` and `implement` in `parser-sdk`.
-8. Fill the env file of the local server, and add the server to Claude
-   Code, as `apps/mcp-internal/README.md` says.
-9. Remove the part `improve` from the local config of the pipeline and
-   from the config secret of the cloud job, before the pipeline is
-   deployed. The config refuses a part that it does not know, so every
-   step stops at startup while the part is there.
-10. Deploy the Worker by a push to `main` of `pipeline-workers`.
-11. Make `benchmark.json` again, because the gate needs its new values:
-    `bun run store:read-paper-sample` in `apps/pipeline`, then
-    `bun run improve:data:save` in `apps/parser-sdk`, then push the
-    branch `improve-data`.
-12. Start the session:
+10. Set `IMPROVE_REPORT_URL` and `IMPROVE_FIX_URL` in `wrangler.jsonc`
+    to the tunnel address.
+11. In GitHub, add a webhook to `parser-sdk`: the address
+    `https://<worker address>/github`, the event `Issues` only, the
+    content type `application/json`, and a secret. Put the same secret
+    in the Worker as `GITHUB_WEBHOOK_SECRET`.
+12. Remove the old review: the Linear webhook to `/linear/improve`, and
+    the Worker secrets `LINEAR_IMPROVE_WEBHOOK_SECRET`,
+    `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` and `GITHUB_ISSUE_TOKEN`.
+13. Merge and push `improve/by-events` of `pipeline-workers`. This
+    deploys the Worker.
+
+**The Mac**
+
+14. Fill the env file of the local server, and add the server to Claude
+    Code, as `apps/mcp-internal/README.md` says. Install Docker for the
+    gate.
+15. Start the session:
     `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude`,
     and ask it to subscribe to `improve.report_due` and
     `improve.fix_approved`.
+16. Test the fix path: add `implement` to a test issue that has
+    `parser-fault`. The Worker log shows `Fix queued: <n>`, then
+    `Fix sent: <n>: <id>`.
+
+**Clean up by hand**
+
+17. Delete the Grafana dashboard `pipeline-improve` and the alerts
+    `pipeline-improve-start-failing` and
+    `pipeline-improve-escalation-lost`, and the Linear team `Improve`.
+    The old `improve` rows of the D1 table `runs` stay as old data.
 
 ## Left to do
 
