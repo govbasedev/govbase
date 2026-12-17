@@ -218,7 +218,11 @@ ready. So a Mac that is off costs no reads of R2.
 The Worker sends each event as `POST <address>/events`, signed by the
 Standard Webhooks rules:
 
-- `webhook-id`: a random UUID, the event id.
+- `webhook-id`: the event id, a UUID made from a SHA-256 of a fixed
+  text. For a report the text holds the id of the queue message and the
+  document id. For a fix it holds the issue number and the id of the
+  GitHub delivery. So a resend of the same event has the same id, and
+  the local server answers `409`. It never makes a second issue.
 - `webhook-timestamp`: the time in seconds since 1970.
 - `webhook-signature`: `v1,` and the base64 HMAC-SHA256 of
   `<webhook-id>.<webhook-timestamp>.<body>`. The key is the bytes of
@@ -260,12 +264,18 @@ The local server reads the real paper from R2.
 
 The local server answers:
 
-| Answer | Meaning |
-| --- | --- |
-| `202` | It took the event and pushed it into the session. |
-| `401` | The signature or the time is wrong. |
-| `409` | It took this event id before. |
-| `503` | No session listens, or the session has the most work at once. |
+| Answer | Meaning | What the Worker does |
+| --- | --- | --- |
+| `202` | It took the event and pushed it into the session. | Saves the row and acks. |
+| `409` | It took this event id before. | Saves the row and acks. |
+| `503` | No session listens, the session has the most work at once, or this computer does not offer the event. | Tries again after the wait. |
+| `401` | The signature or the time is wrong. | Logs it and tries again after the wait, until the owner fixes the secret. |
+| `400` | The body is not one of the two bodies. | Logs it and acks. A retry cannot help. |
+| `413` | The body is over 64 KiB. | Logs it and acks. A retry cannot help. |
+| Any other answer, or no answer in time | The tunnel or the computer is down. | Tries again after the wait. |
+
+The local server checks in this order: size, signature, event id, body,
+session. It keeps an event id only after it answered `202`.
 
 `GET <address>/ready` answers `200` when a session listens and has room
 for one more piece of work, and `503` when not.
@@ -366,6 +376,7 @@ The proof of 2026-12-17 showed what a session needs to get events:
 - A local, interactive terminal session. Not agent view, not `-p`.
 - No permission mode that skips prompts.
 - No LLM gateway: `ANTHROPIC_BASE_URL` must be empty.
+- For a fix: Docker on the Mac, and a checkout of `parser-sdk`.
 
 ## What leaves the improve loop
 
@@ -404,15 +415,23 @@ the old loop goes, changes or stays.
 The gate tests a fix before it becomes a pull request. It runs on the
 Mac, in the worktree of the fix.
 
-- **The fix folder.** The tool `read_fix_request` writes it:
-  `issue.json` with the issue, its comments and its data block; the
-  real paper of each document as `raw/<documentId>.body` and
-  `raw/<documentId>.json`; and the parsed text as
-  `parsed/<documentId>.md`.
-- **The proposal folder.** The session writes `patch.diff` and
-  `proposal.json` (`title`, `checkId`, `cause`, `rule`). `checkId` is
-  one of the fault checks of the parser SDK, or null for a fault that
-  no check finds.
+- **The fix folder**, `<work folder>/fix-<n>/`. The tool
+  `read_fix_request` writes it: `issue.json` with the issue, its
+  comments and its data block; the real paper of each document as
+  `raw/<documentId>.body` and `raw/<documentId>.json`; and the parsed
+  text as `parsed/<documentId>.md`. The gate adds `control/` and
+  `gate/`. The session writes nothing here.
+- **The try folder**, `<work folder>/try-<n>/`. It holds the session's
+  folders: `worktree/` (the fix, on the branch `fix/issue-<n>`),
+  `proposal/`, `data/` (`benchmark.json`), `base/` (a clean checkout
+  of the base) and `out/` (the output of the gate, with `gate.json`).
+  `finish_fix` takes a passed `gate.json` only from inside the work
+  folder.
+- **The proposal folder**, `try-<n>/proposal/`. The session writes
+  `patch.diff` and `proposal.json` (`title`, `checkId`, `cause`,
+  `rule`). `checkId` is one of the fault checks of the parser SDK, or
+  null for a fault that no check finds. When the issue names a check,
+  the proposal names the same check.
 - **The values.** The gate reads its values from `benchmark.json` on
   the data branch `improve-data`. The pipeline writes them there from
   `parserBenchmark`: `leastFaultDrop`, `leastFaultDocuments`,
@@ -427,6 +446,9 @@ Mac, in the worktree of the fix.
   names a check, the faults of that check must drop on the work set.
   When `checkId` is null, the parsed text of every work paper must
   change.
+
+The gate runs in Docker, so the code of a fix gets no key, no other
+file of the Mac, and no network apart from the package registry.
 
 The section **The gate on a local fix** of the `parser-sdk` README
 gives the commands.
@@ -520,3 +542,9 @@ Open points of the content step:
 - A scanned paper can reach the session before its OCR run. The session
   then compares without the scan words.
 - A dead letter queue for messages that fail too many times.
+- Decide the bar of the gate for a small issue. When the papers of an
+  issue have fewer faults than `leastFaultDrop`, the fix must remove
+  all of them, while a large issue passes with a drop of
+  `leastFaultDrop`.
+- Run the Docker gate once by hand. Docker cannot run where it was
+  built, so only its parts have tests.
