@@ -328,9 +328,12 @@ It then puts a fix message on the queue and answers `200`. Any other
 message gets `200` and nothing else. A label from a login that is not
 in the list also gets an error line. A wrong signature gets `401`.
 
-The list of logins matters because a session on the Mac works with the
-owner's GitHub access. The skills forbid a session to change a label,
-and only an approver's label starts a fix.
+The list of logins stops a label from any other person who can edit
+the issues of `parser-sdk`. It does not stop a session on the Mac that
+uses the owner's own GitHub access, because that label comes with the
+owner's login. The skills forbid a session to change a label, and a
+permission rule of Claude Code can stop `gh` in the sessions (see
+**Left to do**).
 
 ### The secrets of the Worker
 
@@ -640,6 +643,15 @@ Open points of the content step:
   checkout, read-only. Keep any token out of its `.git/config`.
 - A Claude Code permission rule that stops `gh issue edit`, `gh label`
   and `gh api` in the sessions, as a second guard after the skills.
+- Check the R2 keys and the GitHub token of the local server once at
+  start. Today a wrong key in the right form ends each paper as "not
+  checked", and only the log says why.
+- A short outage of R2 or GitHub ends a paper as "not checked", or
+  posts a failed comment on an approved fix. Decide if the session
+  should wait and try again first.
+- Decide the rule for "new papers" after a check. Today it compares
+  the start of the parse run, so a council gets at most one check in
+  one parse run.
 - Keep the papers of the benchmark list out of the pile. The Worker
   cannot read `benchmark.json` today, so a session can report a paper
   that also measures the fixes, and a fix can be tuned to that paper.
