@@ -323,20 +323,22 @@ These steps are not needed for a test.
 
 ## 2. Test the loop
 
-Do this once after section 1. Do it again after a change of
-the Worker, the local server or the tunnel. Each part needs the part
-before it. Stop at the first part that fails, and read its log.
+Run these tests once, after section 1. Run them again after you change
+the Worker, the local server or the tunnel.
 
-- The log of the Worker: the Cloudflare dashboard, Workers & Pages,
-  `govbase-pipeline-workers`, Logs.
-- The log of the local server: the file in `GOVBASE_LOG_FILE`. Follow
-  it with `tail -f ~/.govbase/mcp-internal.log`.
+Do the tests in order, because each one needs the one before it. When a
+test fails, stop there and read the log:
 
-No step here sends a request to a council. The session reads each
-paper from R2, never from the address of the council.
+- The log of the local server: `tail -f ~/.govbase/mcp-internal.log`.
+- The log of the Worker: the Cloudflare dashboard, then Workers & Pages,
+  then `govbase-pipeline-workers`, then Logs.
 
-In the commands, `<port>` is `GOVBASE_EVENT_PORT` (`8788`), and
-`<tunnel>` is the address of the tunnel, `improve.<domain>`.
+The tests never send a request to the site of a council. The session
+reads each paper from R2.
+
+Run each `curl` command in a terminal of its own, not in the Claude
+session. The commands use the port of the local server, `8788`, and
+the address of the tunnel, `improve.govbase.co.uk`.
 
 ### 2.1 The apps
 
@@ -347,25 +349,51 @@ Good: exit 0.
 ### 2.2 The local server
 
 1. Start the loop as section 1.9 says, up to step 3. Do not subscribe
-   yet.
+   yet. When you have subscribed already, go to step 5.
 2. Type `/mcp`. Good: `govbase-internal` is connected.
 3. Ask if the server is ready:
-   `curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:<port>/ready?eventType=improve.report_due'`.
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:8788/ready?eventType=improve.report_due'
+   ```
+
    Good: `503`, because no session listens yet.
 4. Subscribe, as step 4 of section 1.9 says.
-5. Ask again, once for each event type. Good: `200` for
-   `improve.report_due` and for `improve.fix_approved`.
-6. The log has `listener open`, and `stream opened` for each event. A
-   line `setting problem` names a setting that is wrong, and the event
-   type that needs it is off.
+5. Ask again, once for each event:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:8788/ready?eventType=improve.report_due'
+   curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:8788/ready?eventType=improve.fix_approved'
+   ```
+
+   Good: `200`, then `200`. The session listens for both events.
+6. Read the log: `tail -n 20 ~/.govbase/mcp-internal.log`. Good:
+   - `server started` with `"settingProblemCount":0`: no setting is
+     wrong;
+   - `listener open`;
+   - `stream opened` twice, once for each event.
+
+   A line `setting problem` names a wrong setting. The event that needs
+   it stays off until you fix the env file and start the session again.
 
 ### 2.3 The tunnel
 
-1. `curl -s -o /dev/null -w '%{http_code}\n' 'https://<tunnel>/ready?eventType=improve.report_due'`.
-   Good: `200`.
-2. `curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://<tunnel>/events`.
-   Good: `401`. The tunnel reaches the listener, and the listener
-   refuses an event with no signature.
+1. Ask through the tunnel if the server is ready:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' 'https://improve.govbase.co.uk/ready?eventType=improve.report_due'
+   ```
+
+   Good: `200`. A `502` or `530` means that the tunnel is not connected
+   to Cloudflare: read the terminal of the tunnel.
+2. Send an event with no signature:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://improve.govbase.co.uk/events
+   ```
+
+   Good: `401`. The tunnel reaches the local server, and the server
+   refuses an event that it cannot verify.
 
 ### 2.4 A fault report
 
