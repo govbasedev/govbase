@@ -403,11 +403,11 @@ and the GitHub issue.
 1. Find a paper of a recent meeting. In `apps/pipeline-workers`:
 
    ```sh
-   bunx wrangler d1 execute govbase --remote --command "SELECT s.slug, l.document_id, e.event_date FROM links AS l JOIN events AS e ON e.id = l.event_id JOIN sources AS s ON s.id = e.source_id JOIN documents AS d ON d.file_id = l.document_id WHERE l.position >= 1 AND d.ok_run_id <> '' AND e.event_date >= date('now', '-30 days') ORDER BY e.event_date DESC LIMIT 5"
+   bunx wrangler d1 execute govbase --remote --command "SELECT s.slug, l.document_id, e.event_date FROM links AS l JOIN events AS e ON e.id = l.event_id JOIN sources AS s ON s.id = e.source_id JOIN documents AS d ON d.file_id = l.document_id JOIN runs AS r ON r.id = d.ok_run_id WHERE l.position >= 1 AND e.event_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' ORDER BY e.event_date DESC LIMIT 5"
    ```
 
-   Choose one `document_id`. Its council must have no check in the
-   last 30 days. Before the first test, no council has one.
+   Choose one `document_id`. The paper must have no check. Before the
+   first test, no paper has one.
 2. Put a message on the queue by hand. In the Cloudflare dashboard,
    open Queues, then `govbase-improve`, then Messages, then Send
    message. Send this JSON, with the document id in it:
@@ -420,18 +420,16 @@ and the GitHub issue.
    key. You can also wait for the next parse run: each paper that it
    parses puts a message on the queue.
 3. Watch the log of the Worker. Good:
-   `Check sent: <council slug>: <document id>: <event id>`. The document
-   id can be another paper of the same council, because the Worker
-   picks from the pile of the council, not the paper of the message.
-   Other lines:
+   `Check sent: <council slug>: <document id>: <event id>`, with the
+   document id of the message. Other lines:
 
    | Line | What to do |
    | --- | --- |
    | `Check waits: the local server is not ready` | Go back to 2.2. |
    | `Check waits: the local server did not take the event` | Go back to 2.3. A `401` in the reason means that the event secret of the Worker and of the env file differ. To fix it, run 1.6 step 1 again. |
-   | `Paper skipped: the council is not due` | The council has a check in the window. Choose a paper of another council. |
-   | `Pile is empty` | No paper of the council is left: each one has a check, has fewer than 150 words, or is not in R2. Choose another council. |
-   | `Paper skipped: no meeting links it as a paper` | Choose another paper. |
+   | `Paper skipped: the meeting date has its most checks` | Choose a paper of another meeting date. |
+   | `Paper skipped: the parse run has its most checks` | Choose a paper of another parse run. |
+   | Another `Paper skipped` line | The line gives the reason. Choose another paper. |
    | `Improve not ready: <setting names> missing or bad` | Fix that setting in `wrangler.jsonc` or in the Worker secrets. |
 
 4. Watch the log of the local server: `event taken`, then
@@ -443,16 +441,16 @@ and the GitHub issue.
      `parser-fault`. Read it beside the real paper, by the link in the
      issue.
    - With no fault, no issue opens. To test the issue, send a message
-     for a paper of another council.
+     for another paper.
 6. Read the row of the check:
 
    ```sh
-   bunx wrangler d1 execute govbase-improve --remote --command "SELECT id, document_id, file_type, size_type, place_type FROM improve_checks ORDER BY created_at_unix_ms DESC LIMIT 5"
+   bunx wrangler d1 execute govbase-improve --remote --command "SELECT id, document_id, event_date, run_group_id, file_type, size_type, place_type FROM improve_checks ORDER BY created_at_unix_ms DESC LIMIT 5"
    ```
 
    Good: one row for the paper.
 7. Send the same message again. Good:
-   `Paper skipped: the council is not due`, and no second issue.
+   `Paper skipped: it has a check`, and no second issue.
 
 ### 2.5 A fix
 
@@ -482,8 +480,7 @@ data branch `improve-data` (section 1.3).
 ### 2.6 A Mac that is off
 
 1. Close the session. Good: `/ready` answers `503`.
-2. Send a queue message as in 2.4, for a paper of a council with no
-   check. Good: `Check waits: the local server is not ready`.
+2. Send a queue message as in 2.4, for a paper with no check. Good: `Check waits: the local server is not ready`.
 3. Start a session and subscribe again, as section 1.9 says. Good: within
    `IMPROVE_RETRY_WAIT_IN_SECONDS` (15 minutes), the log shows
    `Check sent`.
@@ -502,8 +499,9 @@ data branch `improve-data` (section 1.3).
 
   The first command fails when the session removed the worktree
   already. Go on with the next one.
-- The row of a test check stays. It is a real check of its council. To
-  check the council again at once, delete the row:
+- The row of a test check stays. It is a real check of its paper, and
+  it counts against the limits of its meeting date and its parse run.
+  To check the paper again at once, delete the row:
 
   ```sh
   bunx wrangler d1 execute govbase-improve --remote --command "DELETE FROM improve_checks WHERE document_id = '<document id>'"
@@ -512,6 +510,21 @@ data branch `improve-data` (section 1.3).
   The local server keeps each event id for 24 hours, so it answers
   `409` to the same paper until then. A restart of the session clears
   it.
+- To check many papers again, such as after a bug in the loop, use
+  the replay script. First restart the session and subscribe again, as
+  section 1.9 says. Then, in `apps/pipeline-workers`:
+
+  ```sh
+  IMPROVE_QUEUE_ID=<queue id> bun run dev:replay-checks --restarted
+  ```
+
+  It sends one message for each row, and then deletes the rows, so
+  each paper has no check again. Add
+  `--since=2026-12-18T13:00:00Z` to replay only the checks of that UTC
+  time or later. `bunx wrangler queues info govbase-improve` shows the
+  queue id. The script needs a Cloudflare API token with Queues Write
+  in `~/.govbase/queue-token`. The part "Replay the checks" of the
+  `pipeline-workers` README says what to do when it exits 1.
 
 ## 3. GitHub settings of parser-sdk
 

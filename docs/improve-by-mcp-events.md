@@ -5,8 +5,8 @@ Code session on the owner's computer checks the papers that the parse
 step makes. It works on the owner's Claude subscription, not on a paid
 API. MCP events start the work.
 
-The owner agreed every part of this design on 2026-12-16 and
-2026-12-17. The last part, **Left to do**, lists the work that is not
+The owner agreed every part of this design on 2026-12-16,
+2026-12-17 and 2026-12-18. The last part, **Left to do**, lists the work that is not
 in this build.
 
 ## Words
@@ -34,10 +34,10 @@ in this build.
 
 1. The parse step writes `documents/<documentId>.md` to R2.
 2. R2 puts a message on the queue `govbase-improve`.
-3. The Worker reads the message. It finds the council of the paper and
-   decides if the council is due a check, see **Which papers are
-   checked**. When the council is due, it picks one paper from the
-   council's pile.
+3. The Worker reads the message. It finds the meeting of the paper and
+   checks the limits of its meeting date and its parse run, see
+   **Which papers are checked**. When both have room, and the paper
+   has no check yet, it goes on with that paper.
 4. The Worker sends a signed POST through the tunnel to the local
    server. The POST holds the document id, the council and the address
    of the real paper. It holds no text of the paper.
@@ -84,42 +84,39 @@ the report address, a new tunnel and a new sign-in on the VPS.
 
 ## Which papers are checked
 
-The Worker checks two papers of each council in a window of 30 days,
-and at most 30 papers a day. It makes no check of the quality of a
-paper.
+The Worker checks the paper of each message, and no other paper. It
+has no window of dates, so a backfill of old meetings gets checks too.
+The 30-day window of meetings belongs to the content step only, which
+writes news of recent meetings. The Worker makes no check of the
+quality of a paper. A paper gets one check at most.
 
-### When a council is due
+### The limits
 
-For a council, the Worker counts:
+- **The meeting date:** at most 30 checks for each meeting date, for
+  all councils together. The date is the date of the meeting of the
+  paper. When several meetings link the paper, a meeting with a real
+  date wins over one without, and then the newest date wins.
+- **The parse run:** at most 300 checks for each parse run. A parse run
+  is a `group_id` of the table `runs` in `govbase`: one execution of a
+  Cloud Run job, or one local run. The run of a paper is the run of its
+  `documents.ok_run_id`.
 
-- **Window papers:** the council's papers whose meeting date is in the
-  window, whose parse is finished, and whose position is 1 or more. The
-  meeting page itself, at position 0, is not a paper. A meeting with no
-  date is not in the window. A meeting dated after today is in the
-  window, because a council often publishes an agenda before the
-  meeting.
-- **Checks in the window:** the council's checks of the last 30 days.
-- **The gap:** the window papers divided by 2, rounded up, and at
-  least 1.
-- **New papers:** the window papers whose parse finished after the
-  council's last check.
+When a limit is full, the Worker drops the message: it acknowledges
+it, logs a line, and sends nothing to the local server.
 
-The council is due when it has fewer than 2 checks in the window, and
-it has no check in the window or its new papers are at least the gap.
+The Worker also drops, with a log line:
 
-So a council with 40 papers in the window gets a check after each 20
-new papers. A council with 4 papers gets a check after each 2. A
-council with no check gets one on its next paper.
+- a paper that no meeting links at position 1 or more. The meeting
+  page itself, at position 0, is not a paper;
+- a paper whose meeting has no real date, of the form `YYYY-MM-DD`;
+- a paper whose parse run has no row in `runs`;
+- a paper that has a check;
+- a paper with fewer than 150 words, or with no real paper or no
+  parsed text in R2.
 
-### The pile
+### The facts of a paper
 
-When a council is due, the Worker does not take the paper that came
-with the message. It looks at the council's pile: its new papers, or
-its window papers when it has no check in the window. A paper that had
-a check before is not in the pile. The Worker reads at most the 50
-newest papers of the pile.
-
-For each paper of the pile, the Worker finds three facts:
+For the paper, the Worker finds three facts:
 
 | Fact | Kinds | Where it comes from |
 | --- | --- | --- |
@@ -127,22 +124,8 @@ For each paper of the pile, the Worker finds three facts:
 | Size | `short`, `medium`, `long` | The word count of `documents/<documentId>.md` |
 | Place | `first`, `early`, `later` | `links.position`: 1 is `first`, 2 to 5 is `early`, 6 and more is `later` |
 
-A paper with fewer than 150 words leaves the pile.
-
-### The pick
-
-For each paper of the pile, the Worker adds three counts of the
-council's past checks: the checks with the same file form, the checks
-with the same size and the checks with the same place. The sum is the
-paper's score. The paper with the lowest score wins.
-
-When two papers have the same score, the Worker prefers a paper whose
-title differs from the titles of the council's past checks. When they
-are still equal, it takes the newest parse.
-
-The Worker never waits for a kind of paper. A council that publishes
-only PDF papers still gets its checks, and the size and the place make
-the variety.
+The facts go in the report event and in the row of the check. They do
+not choose a paper.
 
 ### The record of checks
 
@@ -154,16 +137,18 @@ councils, the meetings and the papers from the database `govbase`
 It makes the table when it does not exist. It saves the row only after
 the local server took the event.
 
-D1 cannot join two databases. So the Worker reads the papers of a pile
-from `govbase`, asks `govbase-improve` which of them have a check, and
-takes them out. A paper with a check under any council never comes
-back into a pile. The pile limit counts only the papers that are left.
+D1 cannot join two databases. So the Worker reads the meeting and the
+parse run of the paper from `govbase`, and then counts in
+`govbase-improve` the checks of the paper, of its meeting date and of
+its parse run.
 
 | Column | Holds |
 | --- | --- |
 | `id` | The event id of the check (see **The signed POST**). |
 | `source_id` | The council. |
 | `document_id` | The paper. |
+| `event_date` | The meeting date of the paper. |
+| `run_group_id` | The parse run of the paper, the `group_id` of its `runs` row. |
 | `file_type` | The file form. |
 | `size_type` | The size. |
 | `place_type` | The place. |
@@ -178,14 +163,12 @@ the code.
 
 | Setting | Value | Meaning |
 | --- | --- | --- |
-| `IMPROVE_MOST_CHECKS_A_DAY` | `30` | The most checks in one day, in UTC. |
-| `IMPROVE_CHECKS_IN_WINDOW` | `2` | The checks of each council in the window. |
-| `IMPROVE_WINDOW_IN_DAYS` | `30` | The length of the window. |
+| `IMPROVE_MOST_CHECKS_A_DATE` | `30` | The most checks of one meeting date, for all councils. |
+| `IMPROVE_MOST_CHECKS_A_RUN` | `300` | The most checks of one parse run. |
 | `IMPROVE_LEAST_WORDS` | `150` | A paper with fewer words is not checked. |
 | `IMPROVE_SHORT_MOST_WORDS` | `1000` | The most words of a `short` paper. |
 | `IMPROVE_MEDIUM_MOST_WORDS` | `5000` | The most words of a `medium` paper. More is `long`. |
 | `IMPROVE_EARLY_LAST_PLACE` | `5` | The last position of an `early` paper. |
-| `IMPROVE_PILE_MOST_PAPERS` | `50` | The most papers of a pile that the Worker reads. |
 | `IMPROVE_RETRY_WAIT_IN_SECONDS` | `900` | The wait before a message is tried again. At most 43,200 (12 hours). |
 | `IMPROVE_REQUEST_TIME_LIMIT_IN_SECONDS` | `10` | The most time for one request to the local server. |
 | `IMPROVE_FIX_RETRY_WAIT_IN_SECONDS` | `3600` | The wait before a fix message is tried again. With 100 tries, a fix waits about four days for the Mac. |
@@ -218,37 +201,31 @@ The queue `govbase-improve` holds two kinds of message.
   header `X-GitHub-Delivery`. It makes the event id, and it is not in
   the POST to the local server.
 
-The consumer takes one batch at a time (`max_concurrency` 1), so two
-messages of one council never race. The queue settings are
+The consumer takes one batch at a time (`max_concurrency` 1), and the
+messages of a batch one by one. So two messages never race, and the
+counts of the limits are right. The queue settings are
 `max_batch_size` 10, `max_retries` 100 and `retry_delay` 900.
 
 | Case | What the Worker does |
 | --- | --- |
-| The paper of the message has no finished row in D1 yet | Try again after `IMPROVE_ROW_WAIT_IN_SECONDS`, at most `IMPROVE_ROW_MOST_TRIES` times, then acknowledge. The parse step writes the file to R2 before it saves the row. |
-| A paper of a council that is not due | Acknowledge, log. |
-| The day has 30 checks | Try again at the start of the next UTC day. A wait is at most 12 hours, so a long wait comes in two steps. |
-| The local server is not ready | Try again after `IMPROVE_RETRY_WAIT_IN_SECONDS`. In one batch, only one message of each council waits. The others are acknowledged, because the pile comes from D1, not from the message. |
+| The paper of the message has no finished row in D1 yet | Try again after `IMPROVE_ROW_WAIT_IN_SECONDS`, at most `IMPROVE_ROW_MOST_TRIES` times, then acknowledge. The parse step writes the file to R2 before it saves the row. A row is finished when its `ok_run_id` is its `run_id`, so a new parse of a paper counts under its new run. |
+| The meeting date or the parse run of the paper has its most checks | Acknowledge, log. Send nothing to the local server. |
+| A paper with a check, no meeting date, no `runs` row, too few words or a missing file | Acknowledge, log. |
+| The local server is not ready | Try again after `IMPROVE_RETRY_WAIT_IN_SECONDS`. |
 | The local server took the event | Save the check row, acknowledge. |
-| An empty pile | Acknowledge, log. |
 | A key that is not a parsed text, or a key in a sub-folder of `documents/` | Acknowledge. |
 
-Before it reads a pile, the Worker asks the local server if it is
-ready. So a Mac that is off costs no reads of R2. After one "not
-ready" answer, it asks no more in that batch. A fix message has no
-ready check and no daily limit.
-
-A paper is new after a check when its parse run started after the
-check. `documents.ok_run_id` holds the start of the parse run, not the
-time of each paper. So the papers of the run that made a check never
-count as new for that check, and a council gets at most one check in
-one parse run.
+The Worker asks the local server if it is ready only for a paper that
+passed every rule above. So a paper that a rule drops never waits.
+After one "not ready" answer, it asks no more in that batch. A fix
+message has no ready check, and the limits do not hold for it.
 
 The Worker finds the meeting of a paper by `links.document_id`. The
 pipeline makes the index `links_by_document` for it, at the start of a
 list run. In the chain, the list step runs before the parse step, so
 the index is there before the first paper message. A paper that
-meetings of several councils link starts work for the council of its
-newest meeting, and it can be in the pile of each of those councils.
+meetings of several councils link counts under its newest dated
+meeting, and gets one check.
 
 ### The signed POST
 
@@ -258,7 +235,7 @@ Standard Webhooks rules:
 - `webhook-id`: the event id, a UUID made from a SHA-256 of a fixed
   text. For a report the text is `report:` and the document id. A
   paper is checked once at most, so its id never changes, whatever
-  message picks it. For a fix the text holds the issue number and the
+  message brings it. For a fix the text holds the issue number and the
   id of the GitHub delivery. So a resend of the same event has the same
   id, the local server answers `409`, and the Worker keeps one row. It
   never makes a second issue.
@@ -318,8 +295,8 @@ session. It keeps an event id only after it answered `202`.
 
 `GET <address>/ready?eventType=improve.report_due` answers `200` when a
 session listens for that event and has room for one more piece of work,
-and `503` when not. The Worker asks it before each pile. After one
-`503`, it asks no more in that batch.
+and `503` when not. The Worker asks it before each report event. After
+one `503`, it asks no more in that batch.
 
 ### The GitHub webhook
 
@@ -455,7 +432,7 @@ the old loop goes, changes or stays.
 | `parser-sdk` | The gate reads a fix folder of the local server, not a run of the improve step. See **The gate on a local fix**. |
 | `parser-sdk` | The tools that counted the issues and pull requests of the old loop (the run record, the scoreboard, the seeded measure, the truth labels) count the new issues, labels and branches, or go when they cannot. The Linear review labels go: nobody makes them now. |
 | `pipeline` | The paper sample (`store:read-paper-sample`) takes its limits and its gate values from the config part `parserBenchmark`, and writes them into `benchmark.json`. |
-| `pipeline-workers` | The Worker reads the queue, picks papers and keeps the table `improve_checks`. |
+| `pipeline-workers` | The Worker reads the queue, checks the paper of each message against the limits, and keeps the table `improve_checks`. |
 
 ### What stays
 
@@ -576,7 +553,10 @@ Open points of the content step:
 - Set the two word limits of the sizes from real papers.
 - A scanned paper can reach the session before its OCR run. The session
   then compares without the scan words.
-- A dead letter queue for messages that fail too many times.
+- A dead letter queue for messages that fail too many times. A
+  backfill puts many messages on the queue at once, and the local
+  server takes a few at a time. A message that waits 100 tries, about
+  25 hours with a wait of 900 seconds, is lost with `Report lost`.
 - Decide the bar of the gate for a small issue. When the papers of an
   issue have fewer faults than `leastFaultDrop`, the fix must remove
   all of them, while a large issue passes with a drop of
@@ -593,9 +573,6 @@ Open points of the content step:
 - A short outage of R2 or GitHub ends a paper as "not checked", or
   posts a failed comment on an approved fix. Decide if the session
   should wait and try again first.
-- Decide the rule for "new papers" after a check. Today it compares
-  the start of the parse run, so a council gets at most one check in
-  one parse run.
-- Keep the papers of the benchmark list out of the pile. The Worker
+- Keep the papers of the benchmark list out of the checks. The Worker
   cannot read `benchmark.json` today, so a session can report a paper
   that also measures the fixes, and a fix can be tuned to that paper.
