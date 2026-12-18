@@ -23,17 +23,29 @@ You need:
 - `gcloud`, signed in to the project of the pipeline.
 
 Run each command that starts with `bunx wrangler` in
-`~/govbase/apps/pipeline-workers`. The first time, sign in with
-`bunx wrangler login`.
+`~/govbase/apps/pipeline-workers`. Its wrangler knows `--jurisdiction`.
+In another folder, `bunx` gets an old wrangler that does not. The first
+time, sign in with `bunx wrangler login`.
 
 ### 1.1 The Mac
 
 1. Install the tools: `brew install gh cloudflared`, then
    `gh auth login`. Install Docker Desktop, and start it. Install Bun.
    The Docker gate uses Bun 1.4.2.
-2. Update Claude Code: `claude update`. The proof of MCP Events ran on
+   - When Homebrew says that `/usr/local/libexec` is not writable, run
+     `sudo chown -R $(whoami) /usr/local/libexec`, then try again.
+   - On macOS 12, Homebrew builds each tool from its source, which takes
+     long. When the build fails, download `cloudflared-darwin-amd64.tgz`
+     from the releases of `cloudflare/cloudflared` on GitHub, and move
+     `cloudflared` into `/usr/local/bin`.
+   - `gh` is only for the labels of 1.3 and the repository of 1.10. The
+     GitHub web pages can do both.
+2. Install Node 22.12 or newer, because the wrangler of the Worker
+   needs it: `nvm install 22`, then `nvm alias default 22`. Open a new
+   terminal. Good: `node --version` shows `v22.12.0` or newer.
+3. Update Claude Code: `claude update`. The proof of MCP Events ran on
    version 2.1.351. `claude --version` shows yours.
-3. Get the image of the gate once, so the first fix does not wait for
+4. Get the image of the gate once, so the first fix does not wait for
    it: `docker pull oven/bun:1.4.2`.
 
 ### 1.2 The pipeline
@@ -96,8 +108,12 @@ Run each command that starts with `bunx wrangler` in
 
 ### 1.4 The queue
 
-The D1 database `govbase-improve` exists, and its id is in
-`wrangler.jsonc`.
+The D1 database `govbase-improve` must keep its data in the EU, as
+`govbase` and the bucket do. Make it with
+`bunx wrangler d1 create govbase-improve --jurisdiction eu`, and put its
+id in `database_id` of `IMPROVE_DB` in `wrangler.jsonc`. A location hint
+such as `--location weur` only places the database. It does not keep
+the data in the EU, and a jurisdiction cannot be added later.
 
 1. Make the queue: `bunx wrangler queues create govbase-improve`. The
    deploy of the Worker fails while the queue is missing.
