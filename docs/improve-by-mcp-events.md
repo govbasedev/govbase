@@ -515,86 +515,9 @@ gives the commands.
 
 ## The owner's steps
 
-Do these in this order. A push to `main` of `pipeline` or
-`pipeline-workers` deploys at once, so each thing that a deploy needs
-comes first.
-
-**The pipeline**
-
-1. Remove `improve` from the local config of the pipeline and from the
-   config secret `PIPELINE_CONFIG` of the cloud jobs: the part
-   `improve`, the part `secrets.improve`, and `improve` in
-   `run.steps`. A local part `parserBenchmark` must also get
-   `papersAtOnce`, `limits`, `leastFaultDrop`, `leastFaultDocuments`
-   and `mostCorpusFileBytes`. The config refuses a part that it does not
-   know, so every step stops at startup while an old part is there.
-2. Merge and push `improve/by-events` of `pipeline`.
-3. Make `benchmark.json` again, because the gate needs its new values:
-   `bun run store:read-paper-sample` in `apps/pipeline`, then
-   `bun run improve:data:save` in `apps/parser-sdk`, then push the
-   branch `improve-data`.
-
-**The parser SDK**
-
-4. Merge and push `improve/by-events` of `parser-sdk`, only after step
-   3. Its readers refuse a benchmark list without the new values.
-5. Make the labels `parser-fault`, `implement` and `undone` in
-   `parser-sdk`.
-
-**Cloudflare and GitHub**
-
-6. Make the queue: `wrangler queues create govbase-improve`. Make the
-   database: `wrangler d1 create govbase-improve --jurisdiction eu`, and
-   put its id in `database_id` of the binding `IMPROVE_DB` in
-   `wrangler.jsonc`, in place of the placeholder
-   `replace-with-the-id-of-govbase-improve`. The Worker makes the table
-   itself. The deploy fails while the queue is missing, and is expected
-   to fail while the database id is wrong. If it does not fail, each
-   paper message fails at the table until it is lost. So do this step
-   first.
-7. Make the R2 notification:
-   `wrangler r2 bucket notification create govbase --event-type object-create --queue govbase-improve --prefix documents/ --suffix .md --jurisdiction eu`.
-8. Make a tunnel with a fixed address. It needs a domain on Cloudflare.
-   Point it at `http://127.0.0.1:<GOVBASE_EVENT_PORT>` on the Mac.
-9. Make one event secret: `whsec_` and the base64 of 32 random bytes.
-   Put it in the Worker as `IMPROVE_REPORT_SECRET` and
-   `IMPROVE_FIX_SECRET`, and in the env file of the local server as
-   `GOVBASE_EVENT_SECRET`.
-10. Set `IMPROVE_REPORT_URL` and `IMPROVE_FIX_URL` in `wrangler.jsonc`
-    to the tunnel address, and `IMPROVE_APPROVER_LOGINS` to the GitHub
-    login of each person who may approve a fault report.
-11. In GitHub, add a webhook to `parser-sdk`: the address
-    `https://<worker address>/github`, the event `Issues` only, the
-    content type `application/json`, and a secret. Put the same secret
-    in the Worker as `GITHUB_WEBHOOK_SECRET`.
-12. Remove the old review: the Linear webhook to `/linear/improve`, and
-    the Worker secrets `LINEAR_IMPROVE_WEBHOOK_SECRET`,
-    `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` and `GITHUB_ISSUE_TOKEN`.
-13. Merge and push `improve/by-events` of `pipeline-workers`. This
-    deploys the Worker.
-
-**The Mac**
-
-14. Fill the env file of the local server, and add the server to Claude
-    Code, as `apps/mcp-internal/README.md` says. Install Docker for the
-    gate.
-15. Start the session:
-    `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude`,
-    and ask it to subscribe to `improve.report_due` and
-    `improve.fix_approved`.
-16. Test the fix path: add `implement` to a test issue that has
-    `parser-fault`. The Worker log shows `Fix queued: <n>`, then
-    `Fix sent: <n>: <id>`.
-
-**Clean up by hand**
-
-17. Delete the Grafana dashboard `pipeline-improve` and the alerts
-    `pipeline-improve-start-failing` and
-    `pipeline-improve-escalation-lost`, and the Linear team `Improve`.
-    In `parser-sdk`, delete the secret `IMPROVE_APP_PRIVATE_KEY`, the
-    variables `IMPROVE_WRITES_ISSUES` and `IMPROVE_APP_ID`, and the
-    GitHub App that they name. The `improve` rows of the D1 table
-    `runs` stay as old data.
+The set-up steps, in the order of the deploys, are section 1 of
+`docs/pipeline-improve-run-book.md`. Its section 2 tests the loop, and
+its section 7 removes what is left of the old improve step.
 
 ## Left to do
 

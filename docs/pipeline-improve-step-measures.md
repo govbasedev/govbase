@@ -348,10 +348,9 @@ a person first.
 
 ## 13. Set-up that the owner does
 
-The set-up of the loop and of the measures is **The owner's steps** in
-`docs/improve-by-mcp-events.md`. Do the steps in their order.
-`docs/pipeline-improve-run-book.md` has the steps to use the measures
-after the set-up.
+The set-up of the loop and of the measures, in order, is
+`docs/pipeline-improve-run-book.md`. Its section 1 sets up the loop,
+section 2 tests it, and sections 3 to 6 use the measures.
 
 ## 14. Open points
 

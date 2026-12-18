@@ -1,49 +1,262 @@
 # Improve loop run book
 
-These are the steps that a person follows to test the improve loop and
-to use its measures. Do the sections in order.
+These are the steps that a person follows to set up the improve loop,
+to test it, and to use its measures. Do the sections in order.
 
-- The set-up of the loop itself is **The owner's steps** in
-  `docs/improve-by-mcp-events.md`. Do it first.
+- The design of the loop is `docs/improve-by-mcp-events.md`.
 - The measures are in `docs/pipeline-improve-step-measures.md`.
 
 A clean `main` is a `main` branch with no change that is not committed.
 
-## 1. Tools
+## 1. Set up from nothing
 
-On the Mac:
+Do the parts in this order. Each part needs the parts before it. The
+code is merged into `main` on the Mac. A push to `main` of `pipeline`
+or `pipeline-workers` deploys at once, so each thing that a deploy
+needs comes first.
 
-- Install `gh`: `brew install gh`, then `gh auth login`.
-- Install Docker Desktop, and start it. The gate of a fix runs in
-  Docker.
-- Install Bun. The workflows and the Docker gate use Bun 1.4.2.
+You need:
 
-## 2. GitHub settings of parser-sdk
+- the Cloudflare account of Govbase;
+- a domain whose DNS is on Cloudflare, for the address of the tunnel;
+- admin rights on the GitHub repositories of `govbasedev`;
+- `gcloud`, signed in to the project of the pipeline.
 
-In Settings, Secrets and variables, Actions, check that each secret
-exists. Add each one that does not.
+Run each command that starts with `bunx wrangler` in
+`~/govbase/apps/pipeline-workers`. The first time, sign in with
+`bunx wrangler login`.
 
-| Secret | What it is | Used by |
-| --- | --- | --- |
-| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | An R2 API token that can only read the bucket `govbase`. | `benchmark.yml`, `improve-gold.yml`, `improve-questions.yml` |
-| `OPENROUTER_API_KEY` | An OpenRouter API key with a credit limit. | `improve-questions.yml` |
-| `JEV_API_KEY` | A TypeSafe API key for the model Jev. With no key, the model judge does not run. | `benchmark.yml` |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | A Cloudflare account id, and an API token that can run Workers AI. With none, the search test does not run. | `benchmark.yml` |
+### 1.1 The Mac
 
-`improve-scoreboard.yml` needs no secret. No workflow reads a variable.
+1. Install the tools: `brew install gh cloudflared`, then
+   `gh auth login`. Install Docker Desktop, and start it. Install Bun.
+   The Docker gate uses Bun 1.4.2.
+2. Update Claude Code: `claude update`. The proof of MCP Events ran on
+   version 2.1.351. `claude --version` shows yours.
+3. Get the image of the gate once, so the first fix does not wait for
+   it: `docker pull oven/bun:1.4.2`.
 
-Also:
+### 1.2 The pipeline
 
-- The labels `parser-fault`, `implement` and `undone` are step 5 of the
-  owner's steps. The workflows make the labels `improve-gold` and
-  `improve-ledger` themselves.
-- The first run of `improve-scoreboard.yml`, or of the benchmark of a
-  release, makes the issue "Improve ledger". Pin it. No workflow pins
-  it.
+1. In your local config of the pipeline, remove the part `improve`,
+   the part `secrets.improve`, and `improve` in `run.steps`. When the
+   file has a part `parserBenchmark`, it must also hold `papersAtOnce`,
+   `limits`, `leastFaultDrop`, `leastFaultDocuments` and
+   `mostCorpusFileBytes`. Copy the values from
+   `config/development/config.yaml`. The config refuses a part that it
+   does not know, so every step and every tool stops at startup while
+   an old part is there.
+2. Change the config secret of the cloud jobs the same way:
 
-## 3. Test the loop
+   ```sh
+   gcloud secrets versions access latest --secret govbase-pipeline-dev-config > $HOME/dev-config.json
+   ```
 
-Do this once after the owner's steps. Do it again after a change of
+   Remove the same parts from `$HOME/dev-config.json`. Then:
+
+   ```sh
+   gcloud secrets versions add govbase-pipeline-dev-config --data-file $HOME/dev-config.json
+   rm $HOME/dev-config.json
+   ```
+
+   Do the same for the config secret of each other job that runs the
+   new image.
+3. Push: `git -C ~/govbase/apps/pipeline push origin main`. The
+   workflow `deploy` builds the image and changes the Cloud Run jobs.
+   Good: the workflow is green in the Actions tab.
+4. Make the index of links now. Without it, the Worker reads the whole
+   table `links` for each paper. The next list run makes it too.
+
+   ```sh
+   bunx wrangler d1 execute govbase --remote --command "CREATE INDEX IF NOT EXISTS links_by_document ON links (document_id)"
+   ```
+
+### 1.3 The parser SDK
+
+1. Make the benchmark list again, because the gate needs its new
+   values.
+   1. In `~/govbase/apps/pipeline`:
+      `PIPELINE_ENV=development bun run store:read-paper-sample -- $HOME/benchmark.json`.
+      Good: "The list holds N papers".
+   2. In `~/govbase/apps/parser-sdk`:
+      `bun run improve:data:save benchmark.json $HOME/benchmark.json`,
+      then `git push origin improve-data`. "Join them first" means that
+      the two copies of the branch differ: run the command that it
+      prints.
+2. Push: `git -C ~/govbase/apps/parser-sdk push origin main`. Do this
+   only after step 1, because the readers of the SDK refuse a list
+   without the new values. The workflow `check` runs. Nothing deploys.
+3. Make the labels:
+
+   ```sh
+   gh label create parser-fault --repo govbasedev/parser-sdk
+   gh label create implement --repo govbasedev/parser-sdk
+   gh label create undone --repo govbasedev/parser-sdk
+   ```
+
+### 1.4 The queue
+
+The D1 database `govbase-improve` exists, and its id is in
+`wrangler.jsonc`.
+
+1. Make the queue: `bunx wrangler queues create govbase-improve`. The
+   deploy of the Worker fails while the queue is missing.
+2. Make the R2 notification:
+
+   ```sh
+   bunx wrangler r2 bucket notification create govbase --event-type object-create --queue govbase-improve --prefix documents/ --suffix .md --jurisdiction eu
+   ```
+
+   From now on, each paper that a parse saves puts a message on the
+   queue. The messages wait there until the Worker is deployed.
+
+### 1.5 The tunnel
+
+`improve.<domain>` is the address of the tunnel, on your domain.
+
+1. Make the tunnel:
+
+   ```sh
+   cloudflared tunnel login
+   cloudflared tunnel create govbase-improve
+   cloudflared tunnel route dns govbase-improve improve.<domain>
+   ```
+
+   `create` prints the id of the tunnel and the path of its
+   credentials file.
+2. Write `~/.cloudflared/config.yml`:
+
+   ```yaml
+   tunnel: <tunnel id>
+   credentials-file: /Users/<you>/.cloudflared/<tunnel id>.json
+   ingress:
+     - hostname: improve.<domain>
+       service: http://127.0.0.1:8788
+     - service: http_status:404
+   ```
+
+3. Start it in a terminal of its own, and leave it running:
+   `cloudflared tunnel run govbase-improve`.
+4. `curl -s -o /dev/null -w '%{http_code}\n' https://improve.<domain>/ready`.
+   Good: `502`, because the local server does not run yet.
+
+### 1.6 The Worker
+
+1. Make the event secret, and keep it for 1.8:
+   `printf 'whsec_%s\n' "$(openssl rand -base64 32)"`.
+2. Give it to the Worker twice. Paste the same value each time:
+   `bunx wrangler secret put IMPROVE_REPORT_SECRET`, then
+   `bunx wrangler secret put IMPROVE_FIX_SECRET`.
+3. Make the secret of the GitHub webhook, and keep it for 1.7:
+   `openssl rand -hex 32`. Then
+   `bunx wrangler secret put GITHUB_WEBHOOK_SECRET`.
+4. In `~/govbase/apps/pipeline-workers/wrangler.jsonc`, set
+   `IMPROVE_REPORT_URL` and `IMPROVE_FIX_URL` to
+   `https://improve.<domain>`, and `IMPROVE_APPROVER_LOGINS` to your
+   GitHub login. Then
+   `git -C ~/govbase/apps/pipeline-workers commit -am "point the improve loop at the tunnel"`.
+5. Push: `git -C ~/govbase/apps/pipeline-workers push origin main`. The
+   workflow `deploy` runs the checks, then deploys the Worker. Good: the
+   workflow is green. When the deploy fails on a permission, the
+   Cloudflare API token of the workflow must also be allowed to use D1,
+   Queues and R2.
+
+### 1.7 The GitHub webhook
+
+1. Find the address of the Worker: the Cloudflare dashboard, Workers &
+   Pages, `govbase-pipeline-workers`. It ends in `workers.dev`.
+2. In GitHub, open `parser-sdk`, then Settings, Webhooks, Add webhook:
+   - Payload URL: `https://<worker address>/github`.
+   - Content type: `application/json`.
+   - Secret: the value of 1.6 step 3.
+   - Events: "Let me select individual events", then Issues only.
+     Remove the tick from Pushes.
+3. Good: under Recent Deliveries, the `ping` got `200`.
+
+### 1.8 The local server
+
+1. Make an R2 API token that can only read: the Cloudflare dashboard,
+   R2, Manage API tokens, Create API token, the permission "Object Read
+   only", the bucket `govbase`. Keep the access key id and the secret
+   access key.
+2. Make a fine-grained GitHub token: the owner `govbasedev`, only the
+   repository `parser-sdk`, the permissions Issues read and write, Pull
+   requests read and write, and Metadata read. When `govbasedev` is not
+   offered as the owner, allow fine-grained tokens in the settings of
+   the organization first.
+3. Make the env file, outside of every git repository:
+
+   ```sh
+   mkdir -p ~/.govbase/work
+   touch ~/.govbase/mcp-internal.env
+   chmod 600 ~/.govbase/mcp-internal.env
+   ```
+
+   Fill it:
+
+   ```sh
+   GOVBASE_EVENT_SECRET=<the event secret of 1.6 step 1>
+   GOVBASE_EVENT_PORT=8788
+   GOVBASE_EVENT_TYPES=improve.report_due,improve.fix_approved
+   GOVBASE_MOST_WORK_AT_ONCE=1
+   GOVBASE_WORK_EXPIRY_IN_MINUTES=120
+   GOVBASE_TOOL_TIME_LIMIT_IN_SECONDS=120
+   GOVBASE_WORK_FOLDER=/Users/<you>/.govbase/work
+   GOVBASE_R2_ENDPOINT=https://fae90dec988549c6e6dda27112bdcc17.eu.r2.cloudflarestorage.com
+   GOVBASE_R2_BUCKET=govbase
+   GOVBASE_R2_ACCESS_KEY_ID=<from step 1>
+   GOVBASE_R2_SECRET_ACCESS_KEY=<from step 1>
+   GOVBASE_GITHUB_TOKEN=<from step 2>
+   GOVBASE_GITHUB_REPOSITORY=govbasedev/parser-sdk
+   GOVBASE_FAULT_LABEL=parser-fault
+   GOVBASE_PARSER_SDK_FOLDER=/Users/<you>/govbase/apps/parser-sdk
+   GOVBASE_LOG_FILE=/Users/<you>/.govbase/mcp-internal.log
+   ```
+
+   The port is the port in the config of the tunnel.
+4. Add the server to Claude Code, in the work folder. A session that
+   starts in this folder finds the server, and may write in it.
+
+   ```sh
+   cd ~/.govbase/work
+   claude mcp add govbase-internal -- bun --env-file=$HOME/.govbase/mcp-internal.env run $HOME/govbase/apps/mcp-internal/src/server.ts
+   ```
+
+5. Check that git on the Mac can push to `govbasedev/parser-sdk`,
+   because the session pushes the branch of a fix:
+   `git -C ~/govbase/apps/parser-sdk push --dry-run origin main`.
+   Good: no error.
+
+### 1.9 Start the loop
+
+Do this each time that you start the loop.
+
+1. Start Docker Desktop.
+2. Start the tunnel when it does not run:
+   `cloudflared tunnel run govbase-improve`.
+3. Start a session in a plain terminal. Do not use agent view, `-p`,
+   or a permission mode that skips prompts. Leave `ANTHROPIC_BASE_URL`
+   empty.
+
+   ```sh
+   cd ~/.govbase/work
+   CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude
+   ```
+
+4. In the session, type:
+   `Subscribe to the events improve.report_due and improve.fix_approved of govbase-internal.`
+
+### 1.10 Keep the rest
+
+These steps are not needed for a test.
+
+- Push the docs: `git -C ~/govbase push origin main`.
+- Make the GitHub repository of the local server, and push it:
+  `gh repo create govbasedev/mcp-internal --private --source ~/govbase/apps/mcp-internal --push`.
+
+## 2. Test the loop
+
+Do this once after section 1. Do it again after a change of
 the Worker, the local server or the tunnel. Each part needs the part
 before it. Stop at the first part that fails, and read its log.
 
@@ -55,35 +268,31 @@ before it. Stop at the first part that fails, and read its log.
 No step here sends a request to a council. The session reads each
 paper from R2, never from the address of the council.
 
-In the commands, `<port>` is `GOVBASE_EVENT_PORT` (`8788` in the
-example env file), and `<tunnel>` is the address of the tunnel.
+In the commands, `<port>` is `GOVBASE_EVENT_PORT` (`8788`), and
+`<tunnel>` is the address of the tunnel, `improve.<domain>`.
 
-### 3.1 The apps
+### 2.1 The apps
 
 In each of `apps/pipeline`, `apps/parser-sdk`,
 `apps/pipeline-workers` and `apps/mcp-internal`, run `make check`.
 Good: exit 0.
 
-### 3.2 The local server
+### 2.2 The local server
 
-1. Start Docker Desktop.
-2. Start a session in a plain terminal, not in agent view, and not
-   with `-p`:
-   `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0 claude`.
-   Do not use a permission mode that skips prompts.
-3. Type `/mcp`. Good: `govbase-internal` is connected.
-4. Ask if the server is ready:
+1. Start the loop as section 1.9 says, up to step 3. Do not subscribe
+   yet.
+2. Type `/mcp`. Good: `govbase-internal` is connected.
+3. Ask if the server is ready:
    `curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:<port>/ready?eventType=improve.report_due'`.
    Good: `503`, because no session listens yet.
-5. In the session, type:
-   `Subscribe to the events improve.report_due and improve.fix_approved of govbase-internal.`
-6. Ask again, once for each event type. Good: `200` for
+4. Subscribe, as step 4 of section 1.9 says.
+5. Ask again, once for each event type. Good: `200` for
    `improve.report_due` and for `improve.fix_approved`.
-7. The log has `listener open`, and `stream opened` for each event. A
+6. The log has `listener open`, and `stream opened` for each event. A
    line `setting problem` names a setting that is wrong, and the event
    type that needs it is off.
 
-### 3.3 The tunnel
+### 2.3 The tunnel
 
 1. `curl -s -o /dev/null -w '%{http_code}\n' 'https://<tunnel>/ready?eventType=improve.report_due'`.
    Good: `200`.
@@ -91,7 +300,7 @@ Good: exit 0.
    Good: `401`. The tunnel reaches the listener, and the listener
    refuses an event with no signature.
 
-### 3.4 A fault report
+### 2.4 A fault report
 
 This part tests the queue, the picker, the signed event, the session
 and the GitHub issue.
@@ -123,8 +332,8 @@ and the GitHub issue.
 
    | Line | What to do |
    | --- | --- |
-   | `Check waits: the local server is not ready` | Go back to 3.2. |
-   | `Check waits: the local server did not take the event` | Go back to 3.3. A `401` in the reason means that the event secret of the Worker and of the env file differ. |
+   | `Check waits: the local server is not ready` | Go back to 2.2. |
+   | `Check waits: the local server did not take the event` | Go back to 2.3. A `401` in the reason means that the event secret of the Worker and of the env file differ. |
    | `Paper skipped: the council is not due` | The council has a check in the window. Choose a paper of another council. |
    | `Pile is empty` | No paper of the council is left: each one has a check, has fewer than 150 words, or is not in R2. Choose another council. |
    | `Paper skipped: no meeting links it as a paper` | Choose another paper. |
@@ -150,10 +359,10 @@ and the GitHub issue.
 7. Send the same message again. Good:
    `Paper skipped: the council is not due`, and no second issue.
 
-### 3.5 A fix
+### 2.5 A fix
 
-This part needs an issue from 3.4, Docker, and `benchmark.json` on the
-data branch `improve-data` (step 3 of the owner's steps).
+This part needs an issue from 2.4, Docker, and `benchmark.json` on the
+data branch `improve-data` (section 1.3).
 
 1. Add the label `implement` to the issue. Your GitHub login must be
    in `IMPROVE_APPROVER_LOGINS`.
@@ -175,16 +384,16 @@ data branch `improve-data` (step 3 of the owner's steps).
    the gate.
 6. Go on with step 3 of section 5.
 
-### 3.6 A Mac that is off
+### 2.6 A Mac that is off
 
 1. Close the session. Good: `/ready` answers `503`.
-2. Send a queue message as in 3.4, for a paper of a council with no
+2. Send a queue message as in 2.4, for a paper of a council with no
    check. Good: `Check waits: the local server is not ready`.
-3. Start a session and subscribe again, as in 3.2. Good: within
+3. Start a session and subscribe again, as section 1.9 says. Good: within
    `IMPROVE_RETRY_WAIT_IN_SECONDS` (15 minutes), the log shows
    `Check sent`.
 
-### 3.7 Clean up after a test
+### 2.7 Clean up after a test
 
 - Close a test issue that is not a real fault as "not planned".
 - Close a test pull request that you do not want. Then delete its
@@ -209,20 +418,39 @@ data branch `improve-data` (step 3 of the owner's steps).
   `409` to the same paper until then. A restart of the session clears
   it.
 
+## 3. GitHub settings of parser-sdk
+
+These settings are for the measures. The test of section 2 does not
+need them.
+
+In Settings, Secrets and variables, Actions, check that each secret
+exists. Add each one that does not.
+
+| Secret | What it is | Used by |
+| --- | --- | --- |
+| `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | An R2 API token that can only read the bucket `govbase`. | `benchmark.yml`, `improve-gold.yml`, `improve-questions.yml` |
+| `OPENROUTER_API_KEY` | An OpenRouter API key with a credit limit. | `improve-questions.yml` |
+| `JEV_API_KEY` | A TypeSafe API key for the model Jev. With no key, the model judge does not run. | `benchmark.yml` |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | A Cloudflare account id, and an API token that can run Workers AI. With none, the search test does not run. | `benchmark.yml` |
+
+`improve-scoreboard.yml` needs no secret. No workflow reads a variable.
+
+Also:
+
+- The labels `parser-fault`, `implement` and `undone` are made in
+  section 1.3. The workflows make the labels `improve-gold` and
+  `improve-ledger` themselves.
+- The first run of `improve-scoreboard.yml`, or of the benchmark of a
+  release, makes the issue "Improve ledger". Pin it. No workflow pins
+  it.
+
 ## 4. Fill the measures
 
-Do this after the owner's steps. Step 3 there puts the first benchmark
-list on the data branch.
+Do this after section 1. Section 1.3 puts the first benchmark list on
+the data branch.
 
-1. **The benchmark list.** Make it again after each change of
-   `parserBenchmark` in the pipeline config.
-   1. In `apps/pipeline`: `PIPELINE_ENV=development bun run
-      store:read-paper-sample -- $HOME/benchmark.json`. Good: "The list
-      holds N papers".
-   2. In `apps/parser-sdk`: `bun run improve:data:save benchmark.json
-      $HOME/benchmark.json`, then `git push origin improve-data`.
-      "Join them first" means that the two copies of the branch
-      differ: run the command that it prints.
+1. **The benchmark list.** Make it again, as section 1.3 step 1 says,
+   after each change of `parserBenchmark` in the pipeline config.
 2. **The gold set.** Run `improve-gold.yml` in the Actions tab. In each
    `improve-gold` issue, tick each real heading. Write each heading
    that the list does not have between the two marks of the sheet.
@@ -242,7 +470,7 @@ reader of the SDK changed between the two versions, expect `same`.
 
 ## 5. Approve, measure and merge a fix
 
-A session must be open on the Mac, as the owner's steps 14 and 15 say.
+A session must be open on the Mac, as section 1.9 says.
 
 1. A fault report is an issue with the label `parser-fault`. Read it.
    To approve it, add the label `implement`. To decline it, close it as
@@ -284,3 +512,28 @@ A session must be open on the Mac, as the owner's steps 14 and 15 say.
    run store:read-release-reach`. A document is parsed once. So a
    release reaches an old document only after
    `store:remove-document-rows`.
+
+## 7. Clean up the old loop
+
+The old improve step is gone from the code. These parts of it stay
+until you remove them. The test does not need this section.
+
+1. In Linear, delete the webhook to `/linear/improve`, and the team
+   `Improve`.
+2. Delete the old secrets of the Worker:
+
+   ```sh
+   bunx wrangler secret delete LINEAR_IMPROVE_WEBHOOK_SECRET
+   bunx wrangler secret delete LINEAR_CLIENT_ID
+   bunx wrangler secret delete LINEAR_CLIENT_SECRET
+   bunx wrangler secret delete GITHUB_ISSUE_TOKEN
+   ```
+
+3. In Grafana, delete the dashboard `pipeline-improve` and the alerts
+   `pipeline-improve-start-failing` and
+   `pipeline-improve-escalation-lost`.
+4. In `parser-sdk`, delete the secret `IMPROVE_APP_PRIVATE_KEY`, the
+   variables `IMPROVE_WRITES_ISSUES` and `IMPROVE_APP_ID`, and the
+   GitHub App that they name.
+
+The `improve` rows of the D1 table `runs` stay as old data.
