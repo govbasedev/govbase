@@ -158,24 +158,78 @@ the data in the EU, and a jurisdiction cannot be added later.
 
 ### 1.6 The Worker
 
-1. Make the event secret, and keep it for 1.8:
-   `printf 'whsec_%s\n' "$(openssl rand -base64 32)"`.
-2. Give it to the Worker twice. Paste the same value each time:
-   `bunx wrangler secret put IMPROVE_REPORT_SECRET`, then
-   `bunx wrangler secret put IMPROVE_FIX_SECRET`.
-3. Make the secret of the GitHub webhook, and keep it for 1.7:
-   `openssl rand -hex 32`. Then
-   `bunx wrangler secret put GITHUB_WEBHOOK_SECRET`.
-4. In `~/govbase/apps/pipeline-workers/wrangler.jsonc`, set
-   `IMPROVE_REPORT_URL` and `IMPROVE_FIX_URL` to
-   `https://improve.<domain>`, and `IMPROVE_APPROVER_LOGINS` to your
-   GitHub login. Then
+The Worker needs three secrets. A secret is a shared password between a
+sender and a receiver. The sender signs each message with it. The
+receiver refuses a message without the right signature, so a stranger
+cannot send fake messages.
+
+| Secret                | Sender     | Receiver                    | Where it goes                                        |
+| --------------------- | ---------- | --------------------------- | ---------------------------------------------------- |
+| Event secret          | The Worker | The local server on the Mac | The Worker, under two names, and the env file of 1.8 |
+| GitHub webhook secret | GitHub     | The Worker                  | The Worker, and the GitHub webhook of 1.7            |
+
+The Worker has one name for the secret of fault reports and one for
+fixes. The local server has one name for both, so the two names of the
+Worker hold the same value. Never paste a secret into a chat.
+
+Run steps 1 to 3 in `~/govbase/apps/pipeline-workers`.
+
+1. Make the event secret. These commands put it into the env file of
+   the local server and into the Worker, with no copy and paste.
+
+   ```sh
+   mkdir -p ~/.govbase/work
+   touch ~/.govbase/mcp-internal.env
+   chmod 600 ~/.govbase/mcp-internal.env
+   sed -i '' '/^GOVBASE_EVENT_SECRET=/d' ~/.govbase/mcp-internal.env
+   EVENT_SECRET="whsec_$(openssl rand -base64 32)"
+   printf 'GOVBASE_EVENT_SECRET=%s\n' "$EVENT_SECRET" >> ~/.govbase/mcp-internal.env
+   printf '%s' "$EVENT_SECRET" | bunx wrangler secret put IMPROVE_REPORT_SECRET
+   printf '%s' "$EVENT_SECRET" | bunx wrangler secret put IMPROVE_FIX_SECRET
+   unset EVENT_SECRET
+   ```
+
+   Good: wrangler prints `✨ Success! Uploaded secret
+   IMPROVE_REPORT_SECRET`, then the same for `IMPROVE_FIX_SECRET`. And
+   `grep -c GOVBASE_EVENT_SECRET ~/.govbase/mcp-internal.env` prints
+   `1`.
+
+   You can run the block again to make a new event secret. The `sed`
+   line removes the old one from the env file first. When the loop runs
+   already, start its Claude session again, so the local server reads
+   the new secret.
+2. Make the GitHub webhook secret. It goes into a private file and into
+   the Worker. In 1.7 you paste it into GitHub, then delete the file.
+
+   ```sh
+   openssl rand -hex 32 > ~/.govbase/github-webhook-secret
+   chmod 600 ~/.govbase/github-webhook-secret
+   bunx wrangler secret put GITHUB_WEBHOOK_SECRET < ~/.govbase/github-webhook-secret
+   ```
+
+   Good: `✨ Success! Uploaded secret GITHUB_WEBHOOK_SECRET`.
+3. Check the secrets of the Worker: `bunx wrangler secret list`. It
+   shows only the names, never the values. Good: the list holds
+   `IMPROVE_REPORT_SECRET`, `IMPROVE_FIX_SECRET` and
+   `GITHUB_WEBHOOK_SECRET`.
+
+   The secrets are done. Next, give the Worker the address of the
+   tunnel and your GitHub login.
+4. Open `~/govbase/apps/pipeline-workers/wrangler.jsonc`. In `vars`,
+   change three values:
+   - `IMPROVE_REPORT_URL`: `https://improve.<domain>`
+   - `IMPROVE_FIX_URL`: `https://improve.<domain>`
+   - `IMPROVE_APPROVER_LOGINS`: your GitHub login
+
+   Then commit:
    `git -C ~/govbase/apps/pipeline-workers commit -am "point the improve loop at the tunnel"`.
 5. Push: `git -C ~/govbase/apps/pipeline-workers push origin main`. The
    workflow `deploy` runs the checks, then deploys the Worker. Good: the
    workflow is green. When the deploy fails on a permission, the
    Cloudflare API token of the workflow must also be allowed to use D1,
    Queues and R2.
+
+   The Worker is done. Next, 1.7.
 
 ### 1.7 The GitHub webhook
 
@@ -184,10 +238,14 @@ the data in the EU, and a jurisdiction cannot be added later.
 2. In GitHub, open `parser-sdk`, then Settings, Webhooks, Add webhook:
    - Payload URL: `https://<worker address>/github`.
    - Content type: `application/json`.
-   - Secret: the value of 1.6 step 3.
+   - Secret: the value in the file of 1.6 step 2. Show it with
+     `cat ~/.govbase/github-webhook-secret`, and copy it.
    - Events: "Let me select individual events", then Issues only.
      Remove the tick from Pushes.
 3. Good: under Recent Deliveries, the `ping` got `200`.
+4. Delete the file: `rm ~/.govbase/github-webhook-secret`. GitHub and
+   the Worker keep the secret. When you lose it, run 1.6 step 2 again,
+   and paste the new value into the webhook.
 
 ### 1.8 The local server
 
@@ -200,18 +258,11 @@ the data in the EU, and a jurisdiction cannot be added later.
    requests read and write, and Metadata read. When `govbasedev` is not
    offered as the owner, allow fine-grained tokens in the settings of
    the organization first.
-3. Make the env file, outside of every git repository:
+3. Fill the env file `~/.govbase/mcp-internal.env`. 1.6 step 1 made
+   it, outside of every git repository, and put `GOVBASE_EVENT_SECRET`
+   in it. Keep that line, and add these lines under it:
 
    ```sh
-   mkdir -p ~/.govbase/work
-   touch ~/.govbase/mcp-internal.env
-   chmod 600 ~/.govbase/mcp-internal.env
-   ```
-
-   Fill it:
-
-   ```sh
-   GOVBASE_EVENT_SECRET=<the event secret of 1.6 step 1>
    GOVBASE_EVENT_PORT=8788
    GOVBASE_EVENT_TYPES=improve.report_due,improve.fix_approved
    GOVBASE_MOST_WORK_AT_ONCE=1
@@ -349,7 +400,7 @@ and the GitHub issue.
    | Line | What to do |
    | --- | --- |
    | `Check waits: the local server is not ready` | Go back to 2.2. |
-   | `Check waits: the local server did not take the event` | Go back to 2.3. A `401` in the reason means that the event secret of the Worker and of the env file differ. |
+   | `Check waits: the local server did not take the event` | Go back to 2.3. A `401` in the reason means that the event secret of the Worker and of the env file differ. To fix it, run 1.6 step 1 again. |
    | `Paper skipped: the council is not due` | The council has a check in the window. Choose a paper of another council. |
    | `Pile is empty` | No paper of the council is left: each one has a check, has fewer than 150 words, or is not in R2. Choose another council. |
    | `Paper skipped: no meeting links it as a paper` | Choose another paper. |
