@@ -159,8 +159,10 @@ The numbers are `vars` in `wrangler.jsonc`. The secret
 
 ## The local server
 
-The listener runs all the time in a Docker container. Its work folder
-and its database are on a volume, which stays when the container stops.
+The listener runs all the time in a Docker container on a VPS. A push
+to `main` of `mcp-internal` deploys it over SSH, with no registry. Its
+work folder and its database are on a volume, which stays when the
+container stops.
 It takes the events on `GOVBASE_EVENT_PORT`, keeps the pool and the
 record, makes the rounds, and starts the runs one at a time. It asks
 GitHub for the state of the pull request every
@@ -254,26 +256,30 @@ version of the Docker image.
 | `GOVBASE_R2_ENDPOINT`, `GOVBASE_R2_BUCKET`, `GOVBASE_R2_ACCESS_KEY_ID`, `GOVBASE_R2_SECRET_ACCESS_KEY` | secrets | Read access to the bucket `govbase`. |
 | `GOVBASE_GITHUB_TOKEN`, `GOVBASE_GITHUB_REPOSITORY`, `GOVBASE_FAULT_LABEL` | a secret, `govbasedev/parser-sdk`, `parser-fault` | Pull requests and issues. |
 | `GOVBASE_PARSER_SDK_FOLDER` | a folder | The checkout where a fix starts, outside the work folder. |
+| `GOVBASE_DEPLOY_KEY_FILE` | a file | The deploy key of `parser-sdk`, which can push `fix/round-<n>`. |
 | `GOVBASE_TOOL_TIME_LIMIT_IN_SECONDS` | `120` | The time limit of `fetch_control_papers`. |
 | `GOVBASE_LOG_FILE` | a file | The log. Never stdout, which is the protocol channel. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | a secret | From `claude setup-token`. |
 
 ### What a run needs
 
-- A container user that is not root, and Claude Code at a fixed
-  version with `DISABLE_AUTOUPDATER=1`.
+- Two container users. `bun` runs the listener and the tool server,
+  and reads the secrets. `improve-run` runs `claude -p` and all code
+  that it starts, and cannot read the secrets. Claude Code is at a
+  fixed version with `DISABLE_AUTOUPDATER=1`.
 - `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` (Pro, Max or
   Ultra, for one year), and no `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or `--bare`. Each of
   them stops the run from using the subscription.
-- For a fix: a checkout of `parser-sdk`, git access that can push
-  `fix/round-<n>`, and Docker for the gate.
+- For a fix: a checkout of `parser-sdk`, and the deploy key, which
+  can push `fix/round-<n>`. The fix run fetches the newest `main`
+  after the check run, and makes its worktree from it.
 
 ## The gate on a local fix
 
-The gate tests a fix in Docker on the computer of the local server, so
-the code of a fix gets no key, no other file, and no network apart from
-the package registry. The `parser-sdk` README gives the commands, and
+The gate tests a fix in the container of the local server, as the user
+`improve-run`, so the code of a fix cannot read the keys of the server.
+It can read what the run has: the Claude token and the deploy key. The `parser-sdk` README gives the commands, and
 `docs/pipeline-improve-run-book.md` the set-up and test steps.
 
 - **The folders.** `<work folder>/round-<n>/` holds the papers of the
@@ -315,10 +321,8 @@ the package registry. The `parser-sdk` README gives the commands, and
   starts the skill.
 - Set the first guesses, the meeting name rule and the word limits from
   the first rounds.
-- Decide how a container runs the Docker gate (the host's Docker socket
-  would give a run control of the host), and run the gate once by hand.
-- Limit the container's network to Claude Code, R2 and GitHub. Protect
-  `main` of `parser-sdk`. Keep tokens out of the mounted `.git/config`.
+- Limit the network of `improve-run` to Claude Code, GitHub and the
+  package registry. Protect `main` of `parser-sdk`.
 - Renew the `claude setup-token` token each year.
 - Add a dead letter queue: a message is lost when the local server is
   down for about 25 hours.

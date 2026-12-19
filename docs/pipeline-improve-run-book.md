@@ -16,8 +16,9 @@ A clean `main` is a `main` branch with no change that is not committed.
 2. The Worker `govbase-pipeline-workers` reads the message. It sends
    the signed event `improve.due_check` through the tunnel to the local
    server.
-3. The local server runs in a Docker container on the Mac. It keeps
-   each paper in a pool. 30 minutes after the last paper of a parse
+3. The local server runs in a Docker container on a VPS. A VPS is a
+   rented server in a data centre. The local server keeps each paper in
+   a pool. 30 minutes after the last paper of a parse
    run, it makes a round: one paper for each council.
 4. The check run checks the papers of the round, and ranks the faults.
    It is a `claude -p` run on Sonnet. `claude -p` is Claude Code with no
@@ -28,36 +29,26 @@ A clean `main` is a `main` branch with no change that is not committed.
 6. You review the pull request, and merge or close it. Then the next
    round can start.
 
-## Read this first: the fix run is not ready
+## Read this first: the first fix run is a test
 
-Steps 1 to 4 are ready. Step 5, the fix run, is not:
-
-- The container has no Docker, so the gate cannot run. No fix can
-  pass, so no pull request opens. Each fix run tries up to
-  `GOVBASE_RUN_MOST_TRIES` (5) times, for up to 4 hours each time.
-  Then each of its faults gets a `parser-fault` issue.
-- The code of a fix runs as the same container user as the tools of
-  the local server. The tools must read the secrets, so the code of a
-  fix can read them too.
-- Nobody has run the `make check` of the parser SDK in this image yet.
-  The image can lack a tool that the SDK needs.
-
-Until these are fixed, stop the local server when a round goes to
-`fixing`. Section 3.3 says how.
+The fix run runs as its own user, `improve-run`, that cannot read the
+secrets. It runs the gate in the container. Nobody has seen a fix run
+open a pull request yet. So watch the first one with section 3.3.
 
 ## 1. Set up from nothing
 
 Do the parts in this order. Each part needs the parts before it. The
-code is merged into `main` on the Mac. A push to `main` of `pipeline`
-or `pipeline-workers` deploys at once, so each thing that a deploy
-needs comes first.
+code is merged into `main` on the Mac. A push to `main` of `pipeline`,
+`pipeline-workers` or `mcp-internal` deploys at once, so each thing
+that a deploy needs comes first.
 
 You need:
 
 - the Cloudflare account of Govbase;
 - a domain whose DNS is on Cloudflare, for the address of the tunnel;
 - admin rights on the GitHub repositories of `govbasedev`;
-- `gcloud`, signed in to the project of the pipeline.
+- `gcloud`, signed in to the project of the pipeline;
+- an account at a VPS provider, for section 1.9.
 
 Run each command that starts with `bunx wrangler` in
 `~/govbase/apps/pipeline-workers`. Its wrangler knows `--jurisdiction`.
@@ -74,15 +65,11 @@ time, sign in with `bunx wrangler login`.
      long. When the build fails, download `cloudflared-darwin-amd64.tgz`
      from the releases of `cloudflare/cloudflared` on GitHub, and move
      `cloudflared` into `/usr/local/bin`.
-   - `gh` is only for the labels of 1.3. The GitHub web pages can do
-     this too.
-2. Install Docker Desktop, and start it. In its Settings, General, tick
-   "Start Docker Desktop when you sign in". The local server and its
-   tunnel run in Docker.
-3. Install Node 22.12 or newer, because the wrangler of the Worker
+   - `gh` makes the labels of 1.3 and the secrets of 1.10.
+2. Install Node 22.12 or newer, because the wrangler of the Worker
    needs it: `nvm install 22`, then `nvm alias default 22`. Open a new
    terminal. Good: `node --version` shows `v22.12.0` or newer.
-4. Install Claude Code, or update it: `claude update`. The Mac needs it
+3. Install Claude Code, or update it: `claude update`. The Mac needs it
    only for `claude setup-token` in 1.6. The container has its own
    Claude Code.
 
@@ -136,15 +123,16 @@ cloudflared tunnel create govbase-improve
 cloudflared tunnel route dns govbase-improve improve.<domain>
 ```
 
-The tunnel runs in a container next to the local server. Section 1.10
-starts it.
+The tunnel runs in a container next to the local server, on the VPS.
+Section 1.10 gives it its token.
 
 ### 1.6 The secrets file
 
-A secret is a password that a program needs. The local server reads
-five secrets from one file on the Mac, `~/.govbase/mcp-internal.env`.
-Keep the file outside of every git repository. Never paste a secret
-into a chat.
+A secret is a password that a program needs. The local server needs
+five secrets. Keep them in one file on the Mac,
+`~/.govbase/mcp-internal.env`. Section 1.10 copies them from this file
+into GitHub, and each deploy writes them to the VPS. Keep the file
+outside of every git repository. Never paste a secret into a chat.
 
 | Secret                         | What it is                                                                                                                               |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -201,8 +189,9 @@ into a chat.
 4. Check: `cut -d= -f1 ~/.govbase/mcp-internal.env`. Good: the five
    names, each once.
 
-To change a secret later, run `put_secret` for it, then section 1.9
-steps 3 and 6 again.
+To change a secret later, run `put_secret` for it, then section 1.10
+step 3 for it. Then deploy again: in the Actions tab of `mcp-internal`,
+open the newest run of `deploy` on `main`, and click "Re-run all jobs".
 
 ### 1.7 The Worker
 
@@ -231,7 +220,8 @@ Run these steps in `~/govbase/apps/pipeline-workers`.
 The fix run pushes its branch `fix/round-<n>` with its own key. A
 deploy key is an SSH key that works for one repository only.
 
-1. Make the key on the Mac:
+1. Make the key on the Mac, when `~/.govbase/improve-deploy-key` is
+   not there yet:
 
    ```sh
    ssh-keygen -t ed25519 -N '' -C govbase-improve -f ~/.govbase/improve-deploy-key
@@ -247,131 +237,145 @@ deploy key is an SSH key that works for one repository only.
    Add the role "Repository admin" to the bypass list, so that you can
    still push `main` yourself.
 
-### 1.9 The local server
+### 1.9 The VPS
 
-The local server keeps all of its files in the Docker volume
-`govbase-improve`: the record, the log, the work folder, a copy of the
-secrets file, the deploy key and its own checkout of `parser-sdk`.
+The local server runs on its own VPS: OVHcloud VPS-2 2027 (4 vCore,
+8 GB, 75 GB NVMe) in the UK, Ubuntu 24.04, with no commitment. Do not
+use the VPS of the browser: it has 2 vCPU and 4 GB, and the gate needs
+more.
 
-1. Build the image, on a clean `main` of `mcp-internal`:
-
-   ```sh
-   docker build -t govbase-mcp-internal ~/govbase/apps/mcp-internal
-   ```
-
-   Build it again after each new version of `mcp-internal`, then do
-   step 6 again.
-
-2. Make the volume: `docker volume create govbase-improve`.
-3. Copy the secrets file into the volume:
+1. Wait for the email of OVHcloud that the VPS is ready. The console
+   shows its address in Bare Metal Cloud, VPS. The email gives a link
+   to the password of the user `ubuntu`.
+2. Make an SSH key for the deploy, on the Mac. You also log in with it:
 
    ```sh
-   docker run --rm -i -v govbase-improve:/data govbase-mcp-internal sh -c 'umask 077 && cat > /data/secrets.env' < ~/.govbase/mcp-internal.env
+   mkdir -p ~/.govbase
+   ssh-keygen -t ed25519 -N '' -C govbase-improve-actions -f ~/.govbase/improve-actions-key
    ```
 
-4. Copy the deploy key into the volume, and save the host key of
-   GitHub:
+3. Put the key on the VPS. The first command asks for the password of
+   `ubuntu`. The second copies the key to `root`, because the deploy
+   logs in as `root`:
 
    ```sh
-   docker run --rm -i -v govbase-improve:/data govbase-mcp-internal sh -c 'umask 077 && mkdir -p /data/ssh && cat > /data/ssh/deploy-key' < ~/.govbase/improve-deploy-key
-   docker run --rm -v govbase-improve:/data govbase-mcp-internal sh -c 'ssh-keyscan -t ed25519 github.com > /data/ssh/known_hosts'
+   ssh-copy-id -i ~/.govbase/improve-actions-key.pub ubuntu@<VPS address>
+   ssh -t -i ~/.govbase/improve-actions-key ubuntu@<VPS address> 'sudo install -d -m 700 /root/.ssh && sudo install -m 600 /home/ubuntu/.ssh/authorized_keys /root/.ssh/authorized_keys'
    ```
 
-5. Clone `parser-sdk` into the volume, and give it a git name. The fix
-   run makes its worktrees from this checkout:
+4. Check that you can log in: `ssh -i ~/.govbase/improve-actions-key root@<VPS address> true`.
+   Good: no error.
+5. Turn off the password log-in, so only the key can log in:
 
    ```sh
-   docker run --rm -v govbase-improve:/data govbase-mcp-internal sh -c 'export GIT_SSH_COMMAND="ssh -i /data/ssh/deploy-key -o IdentitiesOnly=yes -o UserKnownHostsFile=/data/ssh/known_hosts" && git clone git@github.com:govbasedev/parser-sdk.git /data/parser-sdk && git -C /data/parser-sdk config core.sshCommand "$GIT_SSH_COMMAND" && git -C /data/parser-sdk config user.name "Govbase improve" && git -C /data/parser-sdk config user.email "improve@govbase.co.uk"'
-   docker run --rm -v govbase-improve:/data govbase-mcp-internal git -C /data/parser-sdk push --dry-run origin HEAD:refs/heads/fix/round-0
+   ssh -i ~/.govbase/improve-actions-key root@<VPS address> "echo 'PasswordAuthentication no' > /etc/ssh/sshd_config.d/00-govbase.conf && systemctl reload ssh"
    ```
 
-   Good: the second command ends with `* [new branch] HEAD ->
-fix/round-0` and pushes nothing, because of `--dry-run`.
+   Good: step 4 still works.
 
-6. Start the local server:
+You do not install anything on the VPS. Each deploy runs
+`deploy/prepare.sh` of `mcp-internal`, which installs Docker and the
+firewall, and adds 4 GB of swap.
+
+### 1.10 The GitHub secrets of mcp-internal
+
+The deploy workflow of `mcp-internal` reads ten secrets. Set them from
+the Mac, with no copy and paste. `gh secret set` reads the value from
+its input, so the value is never on the screen.
+
+1. The VPS:
 
    ```sh
-   docker run -d --name govbase-mcp-internal --restart unless-stopped \
-     -v govbase-improve:/data \
-     --env-file ~/.govbase/mcp-internal.env \
-     -e GOVBASE_SECRETS_FILE=/data/secrets.env \
-     -e GOVBASE_WORK_FOLDER=/data/work \
-     -e GOVBASE_DATABASE_FILE=/data/rounds.sqlite \
-     -e GOVBASE_LOG_FILE=/data/mcp-internal.log \
-     -e GOVBASE_PARSER_SDK_FOLDER=/data/parser-sdk \
-     -e GOVBASE_EVENT_PORT=8788 \
-     -e GOVBASE_R2_ENDPOINT=https://fae90dec988549c6e6dda27112bdcc17.eu.r2.cloudflarestorage.com \
-     -e GOVBASE_R2_BUCKET=govbase \
-     -e GOVBASE_GITHUB_REPOSITORY=govbasedev/parser-sdk \
-     -e GOVBASE_FAULT_LABEL=parser-fault \
-     -e GOVBASE_RUN_QUIET_IN_MINUTES=30 -e GOVBASE_MOST_FAULTS_IN_PR=10 \
-     -e GOVBASE_CHECK_MODEL=sonnet -e GOVBASE_CHECK_EFFORT=low \
-     -e GOVBASE_FIX_MODEL=opus -e GOVBASE_FIX_EFFORT=medium \
-     -e GOVBASE_PAPERS_A_CHECKER=5 -e GOVBASE_CHECKERS_AT_ONCE=4 \
-     -e GOVBASE_CHECK_RUN_MOST_TURNS=300 -e GOVBASE_FIX_RUN_MOST_TURNS=200 \
-     -e GOVBASE_CHECK_RUN_TIME_LIMIT_IN_MINUTES=360 \
-     -e GOVBASE_FIX_RUN_TIME_LIMIT_IN_MINUTES=240 \
-     -e GOVBASE_RUN_RETRY_WAIT_IN_MINUTES=60 -e GOVBASE_RUN_MOST_TRIES=5 \
-     -e GOVBASE_PULL_REQUEST_WAIT_IN_MINUTES=15 \
-     -e GOVBASE_TOOL_TIME_LIMIT_IN_SECONDS=120 \
-     govbase-mcp-internal
+   R=govbasedev/mcp-internal
+   printf '%s' '<VPS address>' | gh secret set IMPROVE_HOST --repo $R
+   gh secret set IMPROVE_SSH_KEY --repo $R < ~/.govbase/improve-actions-key
+   ssh-keyscan -t ed25519 <VPS address> | gh secret set IMPROVE_KNOWN_HOSTS --repo $R
    ```
 
-   To start a new version, first remove the old container:
-   `docker rm -f govbase-mcp-internal`. The volume keeps all the files.
+2. The tunnel and the deploy key. `cloudflared tunnel token` reads the
+   token from your Cloudflare sign-in of 1.5:
 
-7. Read the log: `docker exec govbase-mcp-internal tail -n 5 /data/mcp-internal.log`.
+   ```sh
+   cloudflared tunnel token govbase-improve | tr -d '\n' | gh secret set IMPROVE_TUNNEL_TOKEN --repo $R
+   gh secret set IMPROVE_DEPLOY_KEY --repo $R < ~/.govbase/improve-deploy-key
+   ```
+
+3. The five secrets of 1.6:
+
+   ```sh
+   for name in GOVBASE_EVENT_SECRET GOVBASE_R2_ACCESS_KEY_ID GOVBASE_R2_SECRET_ACCESS_KEY GOVBASE_GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN; do
+     grep "^$name=" ~/.govbase/mcp-internal.env | cut -d= -f2- | tr -d '\n' | gh secret set "$name" --repo $R
+   done
+   ```
+
+4. Check: `gh secret list --repo govbasedev/mcp-internal`. Good: the ten
+   names. It never shows a value.
+
+### 1.11 Deploy the local server
+
+1. Stop the local server on the Mac, if it runs there. Two tunnels on
+   one name split the events between them. The Mac record stays in its
+   Docker volume, and the VPS starts with an empty record.
+
+   ```sh
+   docker rm -f govbase-improve-tunnel govbase-mcp-internal
+   ```
+
+   From now on, the paper messages wait on the queue. The Worker tries
+   again every 15 minutes. After about 25 hours, a message is lost. So
+   do steps 2 and 3 within a day.
+
+2. Merge the branch `improve/vps` into `main` of `mcp-internal`, on the
+   Mac.
+3. Push: `git -C ~/govbase/apps/mcp-internal push origin main`. The
+   workflow `deploy` runs `make check`, builds the image, and sends it
+   to the VPS over SSH. No registry holds the image. Good: the workflow
+   is green, and its last step shows `network`, `improve` and `tunnel`
+   as `running`.
+4. Log in to the VPS, and go to the folder of the local server. The
+   commands of sections 2 and 3 run there:
+
+   ```sh
+   ssh -i ~/.govbase/improve-actions-key root@<VPS address>
+   cd /opt/govbase-improve
+   ```
+
+5. Read the log: `docker compose exec improve tail -n 5 /data/mcp-internal.log`.
    Each line is JSON, and `event` names what happened. Good:
    `listener process started`, then `listener open`.
-
-   When `docker ps` shows the container as `Restarting`, a setting is
-   wrong. Read the log with
-   `docker run --rm -v govbase-improve:/data govbase-mcp-internal tail -n 20 /data/mcp-internal.log`.
-   Each `setting problem` line names one wrong setting.
-
-### 1.10 The tunnel container
-
-The local server listens only inside its container. So the tunnel runs
-in a second container that shares the network of the first.
-
-1. Stop each tunnel that still runs on the Mac: press Ctrl+C in its
-   terminal. A tunnel on the Mac would get part of the traffic, and
-   find nothing on port 8788.
-2. Write the config of the tunnel. It sends all traffic to the port of
-   the local server:
-
-   ```sh
-   mkdir -p ~/.govbase/tunnel
-   printf 'ingress:\n  - service: http://127.0.0.1:8788\n' > ~/.govbase/tunnel/config.yml
-   ```
-
-3. Start the tunnel container. `cloudflared tunnel token` reads the
-   token of the tunnel from your Cloudflare sign-in of 1.5:
-
-   ```sh
-   docker run -d --name govbase-improve-tunnel --restart unless-stopped \
-     --network container:govbase-mcp-internal \
-     -v ~/.govbase/tunnel/config.yml:/etc/cloudflared/config.yml:ro \
-     -e TUNNEL_TOKEN="$(cloudflared tunnel token govbase-improve)" \
-     cloudflare/cloudflared:latest tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
-   ```
-
-4. Good: `docker logs govbase-improve-tunnel 2>&1 | grep -c "Registered tunnel connection"`
+   - `docker compose logs improve` shows the start of the container,
+     such as a failed clone of `parser-sdk`.
+   - When `docker compose ps` shows `improve` as `restarting`, a
+     setting is wrong. Each `setting problem` line of
+     `docker compose logs improve` names one wrong setting.
+6. Good: `docker compose logs tunnel | grep -c "Registered tunnel connection"`
    prints 1 or more.
+7. Check that the fix run can push. This pushes nothing, because of
+   `--dry-run`:
 
-Each time that `govbase-mcp-internal` starts again, or is made again,
-the tunnel loses its network. Then run
-`docker restart govbase-improve-tunnel`.
+   ```sh
+   docker compose exec --user improve-run improve git -C /data/parser-sdk push --dry-run origin HEAD:refs/heads/fix/round-0
+   ```
+
+   Good: `* [new branch] HEAD -> fix/round-0`.
+
+Each push to `main` of `mcp-internal` deploys a new version. A deploy
+stops a run that goes on. The round starts it again later.
+
+To go back to an older version: `docker image ls govbase-mcp-internal`
+shows the last three images. Put the old one in the line `IMAGE=` of
+`/opt/govbase-improve/.env`, then run `docker compose up -d`.
 
 ## 2. Test the loop
 
 Run these tests once, after section 1. Run them again after you change
 the Worker, the local server or the tunnel. Do them in order, because
-each one needs the one before it. When a test fails, stop there and
-read the logs:
+each one needs the one before it. Run each `docker compose` command on
+the VPS, in `/opt/govbase-improve` (1.11 step 4). When a test fails,
+stop there and read the logs:
 
 - The log of the local server:
-  `docker exec govbase-mcp-internal tail -f /data/mcp-internal.log`.
+  `docker compose exec improve tail -f /data/mcp-internal.log`.
 - The log of the Worker: the Cloudflare dashboard, then Workers & Pages,
   then `govbase-pipeline-workers`, then Logs.
 
@@ -380,16 +384,16 @@ each paper from R2.
 
 ### 2.1 The apps
 
-In each of `apps/pipeline`, `apps/parser-sdk`,
-`apps/pipeline-workers` and `apps/mcp-internal`, run `make check`.
-Good: exit 0.
+In each of `apps/pipeline`, `apps/parser-sdk` and
+`apps/pipeline-workers`, run `make check`. Good: exit 0. The deploy
+workflow of `apps/mcp-internal` runs its `make check`.
 
 ### 2.2 The local server and the tunnel
 
 1. Send an event with no signature, inside the container:
 
    ```sh
-   docker exec govbase-mcp-internal bun -e 'const answer = await fetch("http://127.0.0.1:8788/events", { method: "POST", body: "{}" }); console.log(answer.status)'
+   docker compose exec improve bun -e 'const answer = await fetch("http://127.0.0.1:8788/events", { method: "POST", body: "{}" }); console.log(answer.status)'
    ```
 
    Good: `401`. The server refuses an event that it cannot verify.
@@ -401,8 +405,8 @@ Good: exit 0.
    ```
 
    Good: `401`. A `502` or `530` means that the tunnel does not reach
-   the server: read `docker logs govbase-improve-tunnel`, and do the
-   last step of 1.10.
+   the server: read `docker compose logs tunnel`, then run
+   `docker compose up -d --force-recreate tunnel`.
 
 3. Good, in the log of the local server: two `event refused` lines,
    each with `"status":401`.
@@ -464,7 +468,7 @@ event. This tests the check run on your Claude subscription.
    - `run ended`;
    - `round ended` with `no fault`, or `round fixing` when the paper
      had a fault.
-2. On `round fixing`, do section 3.3 now.
+2. On `round fixing`, watch the fix run with section 3.3.
 3. A line `error: run did not succeed` gives the reason of the run.
    The run tries again after 60 minutes.
 
@@ -474,13 +478,13 @@ The record is a SQLite file in the volume. This command shows the last
 rounds:
 
 ```sh
-docker run --rm -v govbase-improve:/data govbase-mcp-internal bun -e 'import { Database } from "bun:sqlite"; const db = new Database("/data/rounds.sqlite", { readonly: true }); console.table(db.query("SELECT round_number, state, end_reason, check_try_count, fix_try_count, pull_request_number FROM rounds ORDER BY round_number DESC LIMIT 5").all())'
+docker compose exec --user bun improve bun -e 'import { Database } from "bun:sqlite"; const db = new Database("/data/rounds.sqlite", { readonly: true }); console.table(db.query("SELECT round_number, state, end_reason, check_try_count, fix_try_count, pull_request_number FROM rounds ORDER BY round_number DESC LIMIT 5").all())'
 ```
 
 This one shows the faults, best rank first:
 
 ```sh
-docker run --rm -v govbase-improve:/data govbase-mcp-internal bun -e 'import { Database } from "bun:sqlite"; const db = new Database("/data/rounds.sqlite", { readonly: true }); console.table(db.query("SELECT fault_id, rank, impact, state, title FROM faults ORDER BY state, rank LIMIT 20").all())'
+docker compose exec --user bun improve bun -e 'import { Database } from "bun:sqlite"; const db = new Database("/data/rounds.sqlite", { readonly: true }); console.table(db.query("SELECT fault_id, rank, impact, state, title FROM faults ORDER BY state, rank LIMIT 20").all())'
 ```
 
 The fault reports of round `<n>`, with the quotes, are in
@@ -499,29 +503,24 @@ The fault reports of round `<n>`, with the quotes, are in
   Then:
 
   ```sh
-  docker stop govbase-improve-tunnel govbase-mcp-internal
-  docker run --rm -v govbase-improve:/data govbase-mcp-internal sh -c 'rm -rf /data/rounds.sqlite /data/rounds.sqlite-wal /data/rounds.sqlite-shm /data/work'
-  docker start govbase-mcp-internal && docker restart govbase-improve-tunnel
+  docker compose stop
+  docker compose run --rm --no-deps --entrypoint sh improve -c 'rm -rf /data/rounds.sqlite /data/rounds.sqlite-wal /data/rounds.sqlite-shm /data/work'
+  docker compose up -d
   ```
 
 ## 3. Start the loop
 
 ### 3.1 Each time
 
-1. Start Docker Desktop, when it does not run.
-2. `docker ps`. Good: `govbase-mcp-internal` and
-   `govbase-improve-tunnel` are both `Up`. When they are not:
-   `docker start govbase-mcp-internal && docker restart govbase-improve-tunnel`.
-3. Keep the Mac awake while a run goes on: System Preferences, Energy
-   Saver, Power Adapter, tick "Prevent computer from sleeping
-   automatically when the display is off". A run stops when the Mac
-   sleeps, and tries again later.
+1. On the VPS, `docker compose ps`. Good: `network`, `improve` and
+   `tunnel` are all `running`. When they are not: `docker compose up -d`.
+
+The Mac can sleep. Nothing of the loop runs on it.
 
 ### 3.2 Start the parse step
 
 Run these commands in `~/govbase/apps/pipeline`. Each one runs in the
-cloud, so the Mac can sleep while it runs. The local server needs the
-Mac to be awake, but the paper messages wait for it on the queue.
+cloud, so the Mac can sleep while it runs.
 
 - To parse the papers that wait, such as after a run that you ended
   early: `bun run cloud:step:parse`.
@@ -545,27 +544,30 @@ Then watch:
 
 A new round starts only after the round before it ended.
 
-### 3.3 Hold the fix run
+### 3.3 Watch the fix run
 
-Do this while the fix run is not ready. See "Read this first" at the
-top.
+After `round fixing`, the fix run starts. It runs as the user
+`improve-run`, on Opus. Its time limit is 4 hours. Good, in the log of
+the local server, in this order:
 
-1. When the log shows `round fixing`, stop the local server and its
-   tunnel:
+1. `run started`, with `"runKind":"fix"`;
+2. `faults read`;
+3. `fault dropped`, for each fault that the newest `main` of
+   `parser-sdk` already fixed;
+4. `control papers fetched`, before each gate;
+5. `fault issue made`, for each fault with no fix;
+6. `fix pull request opened`, with the number of the pull request;
+7. `run ended`.
 
-   ```sh
-   docker stop govbase-improve-tunnel govbase-mcp-internal
-   ```
+Then the round waits for you. Section 6 says how to review the pull
+request.
 
-2. Read the ranked faults with the second command of 2.5. They wait in
-   the record.
-3. While the server is stopped, the paper messages wait on the queue,
-   and the Worker tries again every 15 minutes. After about 25 hours, a
-   message is lost, and the Worker logs `Paper lost`. A new parse run
-   sends the paper again.
-4. Start the server again only when the fix run is ready, or when you
-   accept the risks at the top: `docker start govbase-mcp-internal && docker restart govbase-improve-tunnel`.
-   The round goes on with its fix run.
+- A line `error: run did not succeed` gives the reason. The run tries
+  again after 60 minutes, at most 5 times. The files of each try are in
+  `/data/work/round-<n>/try-<t>/` of the volume, and the output of the
+  run is in `/data/work/round-<n>/.run/`.
+- When no fix passes the gate, the run opens no pull request. Each of
+  its faults gets a `parser-fault` issue, and the round ends.
 
 ## 4. GitHub settings of parser-sdk
 
@@ -694,17 +696,20 @@ them. The test does not need this section.
 
    ```sh
    cd ~/.govbase/work && claude mcp remove govbase-internal
-   cd ~ && rm -rf ~/.govbase/work ~/.govbase/mcp-internal.log
+   cd ~ && rm -rf ~/.govbase/work ~/.govbase/mcp-internal.log ~/.govbase/tunnel
    rm -f ~/.cloudflared/config.yml
    ```
 
    Keep `~/.cloudflared/cert.pem` and the file `<tunnel id>.json`. The
    command `cloudflared tunnel token` of 1.10 needs the sign-in.
 
-6. In Grafana, delete the dashboard `pipeline-improve` and the alerts
+6. On the Mac, when you no longer need the old record of the Mac,
+   remove its Docker volume and image:
+   `docker volume rm govbase-improve && docker image rm govbase-mcp-internal`.
+7. In Grafana, delete the dashboard `pipeline-improve` and the alerts
    `pipeline-improve-start-failing` and
    `pipeline-improve-escalation-lost`.
-7. In `parser-sdk`, delete the secret `IMPROVE_APP_PRIVATE_KEY`, the
+8. In `parser-sdk`, delete the secret `IMPROVE_APP_PRIVATE_KEY`, the
    variables `IMPROVE_WRITES_ISSUES` and `IMPROVE_APP_ID`, and the
    GitHub App that they name.
 
