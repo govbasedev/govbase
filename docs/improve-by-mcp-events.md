@@ -15,7 +15,7 @@ this design from 2026-12-16 to 2026-12-18.
   table `runs` in `govbase`.
 - **Event:** the signed POST `improve.due_check` from the Worker
   (`apps/pipeline-workers`) to the local server. It brings one paper.
-- **Local server:** `apps/mcp-internal`. A listener keeps the pool of
+- **Local server:** `apps/improve-agent`. A listener keeps the pool of
   papers and starts the runs. Each run starts an MCP server of tools.
 - **Round:** one paper of each council of one or more parse runs, their
   checks in a **check run**, and one **fix run**. Both are headless runs
@@ -160,7 +160,7 @@ The numbers are `vars` in `wrangler.jsonc`. The secret
 ## The local server
 
 The listener runs all the time in a Docker container on a VPS. A push
-to `main` of `mcp-internal` deploys it over SSH, with no registry. Its
+to `main` of `improve-agent` deploys it over SSH, with no registry. Its
 work folder and its database are on a volume, which stays when the
 container stops.
 It takes the events on `GOVBASE_EVENT_PORT`, keeps the pool and the
@@ -313,7 +313,7 @@ It can read what the run has: the Claude token and the deploy key. The `parser-s
 
 ### The improve loop
 
-- Build this design in `pipeline-workers`, `mcp-internal` and
+- Build this design in `pipeline-workers`, `improve-agent` and
   `parser-sdk` (the gate of a round, and the counts of pull requests),
   then change the run book.
 - Prove that a subagent runs at its own model and effort, that several

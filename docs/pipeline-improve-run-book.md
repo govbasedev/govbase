@@ -39,7 +39,7 @@ open a pull request yet. So watch the first one with section 3.3.
 
 Do the parts in this order. Each part needs the parts before it. The
 code is merged into `main` on the Mac. A push to `main` of `pipeline`,
-`pipeline-workers` or `mcp-internal` deploys at once, so each thing
+`pipeline-workers` or `improve-agent` deploys at once, so each thing
 that a deploy needs comes first.
 
 You need:
@@ -190,7 +190,7 @@ outside of every git repository. Never paste a secret into a chat.
    names, each once.
 
 To change a secret later, run `put_secret` for it, then section 1.10
-step 3 for it. Then deploy again: in the Actions tab of `mcp-internal`,
+step 3 for it. Then deploy again: in the Actions tab of `improve-agent`,
 open the newest run of `deploy` on `main`, and click "Re-run all jobs".
 
 ### 1.7 The Worker
@@ -274,19 +274,19 @@ more.
    Good: step 4 still works.
 
 You do not install anything on the VPS. Each deploy runs
-`deploy/prepare.sh` of `mcp-internal`, which installs Docker and the
+`deploy/prepare.sh` of `improve-agent`, which installs Docker and the
 firewall, and adds 4 GB of swap.
 
-### 1.10 The GitHub secrets of mcp-internal
+### 1.10 The GitHub secrets of improve-agent
 
-The deploy workflow of `mcp-internal` reads ten secrets. Set them from
+The deploy workflow of `improve-agent` reads ten secrets. Set them from
 the Mac, with no copy and paste. `gh secret set` reads the value from
 its input, so the value is never on the screen.
 
 1. The VPS:
 
    ```sh
-   R=govbasedev/mcp-internal
+   R=govbasedev/improve-agent
    printf '%s' '<VPS address>' | gh secret set IMPROVE_HOST --repo $R
    gh secret set IMPROVE_SSH_KEY --repo $R < ~/.govbase/improve-actions-key
    ssh-keyscan -t ed25519 <VPS address> | gh secret set IMPROVE_KNOWN_HOSTS --repo $R
@@ -308,7 +308,7 @@ its input, so the value is never on the screen.
    done
    ```
 
-4. Check: `gh secret list --repo govbasedev/mcp-internal`. Good: the ten
+4. Check: `gh secret list --repo govbasedev/improve-agent`. Good: the ten
    names. It never shows a value.
 
 ### 1.11 Deploy the local server
@@ -325,9 +325,9 @@ its input, so the value is never on the screen.
    again every 15 minutes. After about 25 hours, a message is lost. So
    do steps 2 and 3 within a day.
 
-2. Merge the branch `improve/vps` into `main` of `mcp-internal`, on the
+2. Merge the branch `improve/vps` into `main` of `improve-agent`, on the
    Mac.
-3. Push: `git -C ~/govbase/apps/mcp-internal push origin main`. The
+3. Push: `git -C ~/govbase/apps/improve-agent push origin main`. The
    workflow `deploy` runs `make check`, builds the image, and sends it
    to the VPS over SSH. No registry holds the image. Good: the workflow
    is green, and its last step shows `network`, `improve` and `tunnel`
@@ -340,7 +340,7 @@ its input, so the value is never on the screen.
    cd /opt/govbase-improve
    ```
 
-5. Read the log: `docker compose exec improve tail -n 5 /data/mcp-internal.log`.
+5. Read the log: `docker compose exec improve tail -n 5 /data/improve-agent.log`.
    Each line is JSON, and `event` names what happened. Good:
    `listener process started`, then `listener open`.
    - `docker compose logs improve` shows the start of the container,
@@ -359,10 +359,10 @@ its input, so the value is never on the screen.
 
    Good: `* [new branch] HEAD -> fix/round-0`.
 
-Each push to `main` of `mcp-internal` deploys a new version. A deploy
+Each push to `main` of `improve-agent` deploys a new version. A deploy
 stops a run that goes on. The round starts it again later.
 
-To go back to an older version: `docker image ls govbase-mcp-internal`
+To go back to an older version: `docker image ls govbase-improve-agent`
 shows the last three images. Put the old one in the line `IMAGE=` of
 `/opt/govbase-improve/.env`, then run `docker compose up -d`.
 
@@ -375,7 +375,7 @@ the VPS, in `/opt/govbase-improve` (1.11 step 4). When a test fails,
 stop there and read the logs:
 
 - The log of the local server:
-  `docker compose exec improve tail -f /data/mcp-internal.log`.
+  `docker compose exec improve tail -f /data/improve-agent.log`.
 - The log of the Worker: the Cloudflare dashboard, then Workers & Pages,
   then `govbase-pipeline-workers`, then Logs.
 
@@ -386,7 +386,7 @@ each paper from R2.
 
 In each of `apps/pipeline`, `apps/parser-sdk` and
 `apps/pipeline-workers`, run `make check`. Good: exit 0. The deploy
-workflow of `apps/mcp-internal` runs its `make check`.
+workflow of `apps/improve-agent` runs its `make check`.
 
 ### 2.2 The local server and the tunnel
 
