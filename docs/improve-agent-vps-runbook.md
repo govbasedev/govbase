@@ -29,7 +29,7 @@ Part 3 and the deploy build all of this.
 | A leaked backup | OVH backs up the whole disk, with the secret files. Two-step login protects the account. Part 7 says how to rotate the secrets. |
 
 Two limits stay, and no code can remove them:
-- **The deploy key.** `deploy` can start any container, so its key is a root key in effect. Keep it only in the GitHub secret. Step 5.4 protects `main`.
+- **The deploy key.** `deploy` can start any container, so its key is a root key in effect. Keep it only in the GitHub secret. Step 5.1 protects `main`.
 - **The egress filter.** It limits names and ports. It does not stop data that leaves through an allowed service, such as GitHub.
 
 ## Part 2. Before you start
@@ -57,25 +57,25 @@ ls deploy/prepare.sh
 ```
 Good: `git status --short` prints nothing. The merge says `Fast-forward`. The last line prints the file name.
 
-### Step 2.3. Where each value comes from
+### Step 2.3. The values that the deploy needs
 
-The deploy needs ten secrets and one variable.
+The deploy needs ten secrets and one variable. They live in the GitHub Actions settings of `improve-agent`. A wizard asks you for each one in Part 4. A wizard is a script that asks one question at a time. It saves no value in a file.
 
-| Name | What it is | Where it comes from |
+| Name | What it is | Where the wizard gets it |
 | --- | --- | --- |
-| `IMPROVE_HOST` | The IP address of the VPS | OVH console (Step 3.1) |
-| `IMPROVE_SSH_KEY` | The private key of the `deploy` user | You make it (Step 3.2) |
-| `IMPROVE_KNOWN_HOSTS` | The host key of the VPS | `ssh-keyscan` (Step 5.2) |
-| `IMPROVE_TUNNEL_TOKEN` | The Cloudflare Tunnel token | `cloudflared tunnel token` (Step 5.3) |
-| `IMPROVE_DEPLOY_KEY` | The key that pushes to `parser-sdk` | `~/.govbase/improve-deploy-key` (Step 4.5) |
-| `GOVBASE_EVENT_SECRET` | The secret that signs events | You make it (Step 4.2) |
-| `GOVBASE_R2_ACCESS_KEY_ID` | R2 key id, read only | Cloudflare dashboard (Step 4.3) |
-| `GOVBASE_R2_SECRET_ACCESS_KEY` | R2 secret, read only | Cloudflare dashboard (Step 4.3) |
-| `GOVBASE_GITHUB_TOKEN` | GitHub token for `parser-sdk` | GitHub settings (Step 4.4) |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Lets a run use your Claude plan | `claude setup-token` (Step 4.5) |
-| `CLAUDE_TOKEN_MADE_ON` | A variable. The day you made the Claude token | You type it (Step 5.5) |
+| `IMPROVE_HOST` | The IP address of the VPS | You type it. The OVH console shows it |
+| `IMPROVE_KNOWN_HOSTS` | The host key of the VPS | It reads it from the VPS |
+| `IMPROVE_SSH_KEY` | The private key of the `deploy` user | The file of Step 3.2 |
+| `IMPROVE_DEPLOY_KEY` | The key that pushes to `parser-sdk` | A file. It makes the key if you have none |
+| `IMPROVE_TUNNEL_TOKEN` | The Cloudflare Tunnel token | It reads it with `cloudflared` |
+| `GOVBASE_EVENT_SECRET` | The secret that signs events | It makes it, and gives it to the Worker too |
+| `GOVBASE_R2_ACCESS_KEY_ID` | R2 key id, read only | You paste it from the Cloudflare dashboard |
+| `GOVBASE_R2_SECRET_ACCESS_KEY` | R2 secret, read only | You paste it from the Cloudflare dashboard |
+| `GOVBASE_GITHUB_TOKEN` | GitHub token for `parser-sdk` | You paste it from GitHub |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Lets a run use your Claude plan | You paste it from `claude setup-token` |
+| `CLAUDE_TOKEN_MADE_ON` | A variable. The day you made the Claude token | It uses today |
 
-Keep all values on the Mac, in `~/.govbase/`, outside every git repository. Never paste a secret into a chat.
+Never paste a secret into a chat.
 
 ## Part 3. Make the VPS and make it safe
 
@@ -164,80 +164,9 @@ Good:
 
 If one of the first two fails, use the first window to fix it.
 
-## Part 4. Make the secrets on the Mac
+## Part 4. Set the secrets
 
-The five app secrets live in one file, `~/.govbase/improve-agent.env`. Step 5.2 copies the values into GitHub.
-
-### Step 4.1. Make the file
-
-**Mac.** The first line gives your old file its new name. The rest keeps only the secret lines. It shows names and never values.
-```
-cd ~/.govbase
-[ -f mcp-internal.env ] && mv mcp-internal.env improve-agent.env
-touch improve-agent.env
-(umask 077; grep -E '^(GOVBASE_EVENT_SECRET|GOVBASE_R2_ACCESS_KEY_ID|GOVBASE_R2_SECRET_ACCESS_KEY|GOVBASE_GITHUB_TOKEN|CLAUDE_CODE_OAUTH_TOKEN)=' improve-agent.env > improve-agent.env.new)
-mv improve-agent.env.new improve-agent.env
-cut -d= -f1 improve-agent.env
-```
-The last line lists the names that the file holds. Your Mac ran the agent before, so some names can be there already. Do Steps 4.2 to 4.5 only for a name that is not in the list.
-
-### Step 4.2. The event secret
-
-**Mac.**
-```
-printf 'GOVBASE_EVENT_SECRET=whsec_%s\n' "$(openssl rand -base64 32)" >> ~/.govbase/improve-agent.env
-```
-
-### Step 4.3. The R2 secrets
-
-1. **Mac.** Define a helper. It reads a value with no echo, so the value is not on the screen and not in the shell history.
-   ```
-   put_secret() { read -rs "value?$1: "; echo; sed -i '' "/^$1=/d" ~/.govbase/improve-agent.env; printf '%s=%s\n' "$1" "$value" >> ~/.govbase/improve-agent.env; unset value; }
-   ```
-2. **Browser.** Open the Cloudflare dashboard. Go to R2, then Manage API tokens, then Create API token. Choose the permission **Object Read only** and the bucket `govbase`.
-3. **Mac.** Run each line. Paste the value when it asks.
-   ```
-   put_secret GOVBASE_R2_ACCESS_KEY_ID
-   put_secret GOVBASE_R2_SECRET_ACCESS_KEY
-   ```
-
-### Step 4.4. The GitHub token
-
-1. **Browser.** In GitHub, go to your avatar, Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.
-2. Set the owner `govbasedev`. Choose **Only select repositories**, and pick `parser-sdk`. Set these permissions: Issues read and write, Pull requests read and write, Metadata read. If `govbasedev` is not offered as owner, allow fine-grained tokens in the organisation settings first.
-3. **Mac.**
-   ```
-   put_secret GOVBASE_GITHUB_TOKEN
-   ```
-
-### Step 4.5. The Claude token and the push key
-
-1. **Mac.** Make the Claude token. Sign in with your Claude plan when asked. The token lasts one year. Write down the day.
-   ```
-   claude setup-token
-   put_secret CLAUDE_CODE_OAUTH_TOKEN
-   ```
-2. **Mac.** Make the key that pushes fix branches to `parser-sdk`. Skip steps 2 to 4 if `~/.govbase/improve-deploy-key` exists.
-   ```
-   ssh-keygen -t ed25519 -N '' -C govbase-improve -f ~/.govbase/improve-deploy-key
-   ```
-3. **Browser.** Open the GitHub repository `parser-sdk`. Go to Settings, Deploy keys, Add deploy key. The title is `govbase-improve`. Tick **Allow write access**. Paste the output of this command.
-   ```
-   cat ~/.govbase/improve-deploy-key.pub
-   ```
-4. **Browser.** Protect `main` of `parser-sdk`, because this key can write to every branch. Go to Settings, Rules, Rulesets, New branch ruleset. The name is `protect main`. The target is `main`. Tick Restrict deletions, Block force pushes and Require a pull request before merging. Add the role Repository admin to the bypass list.
-
-### Step 4.6. Check the file
-
-**Mac.**
-```
-cut -d= -f1 ~/.govbase/improve-agent.env
-```
-Good: five names, each once.
-
-## Part 5. GitHub and Cloudflare
-
-### Step 5.1. Rename the repository
+### Step 4.1. Rename the repository
 
 1. **Browser.** Open the GitHub repository `govbasedev/mcp-internal`. Go to Settings, and change the name to `improve-agent`.
 2. **Mac.**
@@ -245,60 +174,73 @@ Good: five names, each once.
    git -C ~/govbase/apps/improve-agent remote set-url origin git@github.com:govbasedev/improve-agent.git
    ```
 
-### Step 5.2. Set nine secrets
-
-**Mac.** The values never show on the screen.
-```
-R=govbasedev/improve-agent
-printf '%s' "$VPS" | gh secret set IMPROVE_HOST --repo $R
-gh secret set IMPROVE_SSH_KEY --repo $R < ~/.govbase/improve-actions-key
-ssh-keyscan -t ed25519 $VPS | gh secret set IMPROVE_KNOWN_HOSTS --repo $R
-gh secret set IMPROVE_DEPLOY_KEY --repo $R < ~/.govbase/improve-deploy-key
-for name in GOVBASE_EVENT_SECRET GOVBASE_R2_ACCESS_KEY_ID GOVBASE_R2_SECRET_ACCESS_KEY GOVBASE_GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN; do
-  grep "^$name=" ~/.govbase/improve-agent.env | cut -d= -f2- | tr -d '\n' | gh secret set "$name" --repo $R
-done
-```
-
-### Step 5.3. The tunnel token
-
-1. **Mac.** Check that the tunnel exists.
-   ```
-   cloudflared tunnel list
-   ```
-   Good: a row named `govbase-improve`. If the command asks you to sign in, run `cloudflared tunnel login`. If there is no row, make the tunnel:
-   ```
-   cloudflared tunnel create govbase-improve
-   cloudflared tunnel route dns govbase-improve improve.govbase.co.uk
-   ```
-2. **Mac.** Copy the token into GitHub.
-   ```
-   cloudflared tunnel token govbase-improve | tr -d '\n' | gh secret set IMPROVE_TUNNEL_TOKEN --repo govbasedev/improve-agent
-   ```
-
-### Step 5.4. Protect `main` of `improve-agent`
-
-**Browser.** Open `govbasedev/improve-agent`. Go to Settings, Rules, Rulesets, New branch ruleset. The name is `protect main`. The target is `main`. Tick Restrict deletions, Block force pushes and Require a pull request before merging. Add the role Repository admin to the bypass list, so that you can still push `main` yourself.
-
-### Step 5.5. Set the token day
-
-**Mac.** Use the day you made the Claude token. The format is `YYYY-MM-DD`. Use a real date.
-```
-gh variable set CLAUDE_TOKEN_MADE_ON --repo govbasedev/improve-agent --body 2026-12-22
-gh secret list --repo govbasedev/improve-agent
-```
-Good: the list shows ten names. It never shows a value.
-
-### Step 5.6. Check the Worker
-
-The Worker `pipeline-workers` signs each event and sends it to the tunnel.
+### Step 4.2. Check the tunnel
 
 **Mac.**
 ```
-cd ~/govbase/apps/pipeline-workers
-grep IMPROVE_EVENT_URL wrangler.jsonc
-grep '^GOVBASE_EVENT_SECRET=' ~/.govbase/improve-agent.env | cut -d= -f2- | tr -d '\n' | bunx wrangler secret put IMPROVE_EVENT_SECRET
+cloudflared tunnel list
 ```
-Good: the address is `https://improve.govbase.co.uk`. The last line says `Success! Uploaded secret IMPROVE_EVENT_SECRET`. If wrangler asks you to sign in, run `bunx wrangler login`.
+Good: a row named `govbase-improve`. If the command asks you to sign in, run `cloudflared tunnel login`. If there is no row, make the tunnel:
+```
+cloudflared tunnel create govbase-improve
+cloudflared tunnel route dns govbase-improve improve.govbase.co.uk
+```
+
+### Step 4.3. Run the wizard
+
+1. **Mac.** Sign in to wrangler, the Cloudflare tool. The wizard gives the event secret to the Worker with it.
+   ```
+   cd ~/govbase/apps/pipeline-workers
+   bunx wrangler whoami
+   ```
+   If it says you are not signed in, run `bunx wrangler login`.
+2. **Mac.**
+   ```
+   cd ~/govbase/apps/improve-agent
+   bash deploy/set-secrets.sh
+   ```
+
+The wizard has eight stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
+
+- When GitHub already holds a value, the wizard asks before it replaces it. Answer `n` to keep it.
+- A warning in yellow means that a stage set nothing. Do what it says.
+- You can stop with Ctrl-C, and run it again later.
+- The Claude stage needs a second terminal window for `claude setup-token`.
+
+Good: the last screen says `GitHub holds the ten secrets and the variable`. If it says `Not done`, it names each missing value. Fix the cause, then run the wizard again.
+
+### Step 4.4. Delete the old secrets file
+
+Your Mac ran the agent before, with its secrets in a file. The wizard made new values, so the file is not needed.
+
+**Mac.**
+```
+rm -f ~/.govbase/mcp-internal.env
+```
+
+## Part 5. Protect the branches
+
+A ruleset is a GitHub rule for a branch.
+
+### Step 5.1. Protect `main` of `improve-agent`
+
+The deploy key is a root key in effect. This rule stops a deploy of code that no one reviewed.
+
+**Browser.** Open `govbasedev/improve-agent`. Go to Settings, Rules, Rulesets, New branch ruleset. The name is `protect main`. The target is `main`. Tick Restrict deletions, Block force pushes and Require a pull request before merging. Add the role Repository admin to the bypass list, so that you can still push `main` yourself.
+
+### Step 5.2. Protect `main` of `parser-sdk`
+
+The push key can write to every branch of `parser-sdk`. Skip this step if the ruleset `protect main` is there already.
+
+**Browser.** Open `govbasedev/parser-sdk`. Make the same ruleset as in Step 5.1.
+
+### Step 5.3. Check the Worker address
+
+**Mac.**
+```
+grep IMPROVE_EVENT_URL ~/govbase/apps/pipeline-workers/wrangler.jsonc
+```
+Good: the address is `https://improve.govbase.co.uk`.
 
 ## Part 6. Deploy and check
 
@@ -447,24 +389,17 @@ Edit `.env`. Set `IMAGE=` to an older `govbase-improve-agent:<commit id>`. Then 
 
 ### Change one secret
 
-1. **Mac.** Run `put_secret <name>`. Then run the loop of Step 5.2 again.
+1. **Mac.** Run the wizard of Step 4.3. Answer `y` only for the secret that you change.
 2. **Browser.** In the Actions tab, open the newest `deploy` run on `main`. Click **Re-run all jobs**.
 3. Only for `IMPROVE_DEPLOY_KEY`: **VPS**, as `deploy`, run `docker compose restart improve` after the deploy.
-4. Only for `GOVBASE_EVENT_SECRET`: do Step 5.6 again.
 
 ### Rotate everything
 
 Do this if your OVH account or a backup may be exposed.
-1. Make new values for all ten secrets.
+1. Run the wizard of Step 4.3. Answer `y` for each secret.
 2. Make a new deploy key as in Step 3.2. Run `prepare.sh` again with the new public key. Set `IMPROVE_SSH_KEY` again.
 3. Deploy.
 
 ### Make a new Claude token
 
-**Mac.**
-```
-claude setup-token
-put_secret CLAUDE_CODE_OAUTH_TOKEN
-gh variable set CLAUDE_TOKEN_MADE_ON --repo govbasedev/improve-agent --body <today>
-```
-Then run the loop of Step 5.2, and deploy.
+The weekly workflow fails after 330 days, and GitHub emails you. Run the wizard of Step 4.3. Answer `y` only for `CLAUDE_CODE_OAUTH_TOKEN`. Then deploy.
