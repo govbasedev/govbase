@@ -18,7 +18,6 @@ next.
 | `apps/parser-sdk`, `main` | One squash commit, `a29fc38`, of the 43 commits of the branch `improve/measures` and the fixes of a second review. |
 | `apps/parser-sdk`, branch `improve-data` | New, with one empty commit. It will hold the data files. |
 | `apps/pipeline`, `main` | One squash commit, `1e8d090`, of the 35 commits of the branch `improve/measures` and the fixes of a second review. |
-| `docs/pipeline-improve-run-book.md` | The owner's steps, and the fixes of the second review. |
 
 ## 2. The values that moved to the pipeline config
 
@@ -299,8 +298,8 @@ now.
 
 ## 8. The owner's steps
 
-`docs/pipeline-improve-run-book.md` has the steps up to the first
-measured run. Two later steps are not in it:
+`docs/improve-agent-vps-runbook.md` has the steps that deploy the
+improve agent. Two later steps are not in it:
 
 1. When Linear has verdicts, which needs `improve.review.mode: person`:
    - In `apps/pipeline`: `PIPELINE_ENV=development bun run

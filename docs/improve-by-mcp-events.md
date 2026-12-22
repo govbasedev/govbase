@@ -280,7 +280,7 @@ version of the Docker image.
 The gate tests a fix in the container of the local server, as the user
 `improve-run`, so the code of a fix cannot read the keys of the server.
 It can read what the run has: the Claude token and the deploy key. The `parser-sdk` README gives the commands, and
-`docs/pipeline-improve-run-book.md` the set-up and test steps.
+`docs/improve-agent-vps-runbook.md` the deploy and check steps.
 
 - **The folders.** `<work folder>/round-<n>/` holds the papers of the
   check run, `fix/` and `try-<t>/`. `read_faults` writes `fix/`:
@@ -315,7 +315,7 @@ It can read what the run has: the Claude token and the deploy key. The `parser-s
 
 - Build this design in `pipeline-workers`, `improve-agent` and
   `parser-sdk` (the gate of a round, and the counts of pull requests),
-  then change the run book.
+  then change `docs/improve-agent-vps-runbook.md`.
 - Prove that a subagent runs at its own model and effort, that several
   subagents can run at once on one plan, and that `/improve-check`
   starts the skill.

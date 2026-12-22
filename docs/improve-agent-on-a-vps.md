@@ -134,7 +134,7 @@ would push Chrome out of memory.
 ## The work
 
 Built in `improve-agent`, with patches for its README and `AGENTS.md`,
-the `parser-sdk` README, the design and the run book. The owner buys
+the `parser-sdk` README and the design. The owner buys
 the VPS, sets the GitHub secrets, stops the Mac containers, and merges.
 
 ## Not in this scope
