@@ -15,7 +15,7 @@ this design from 2026-12-16 to 2026-12-18.
   table `runs` in `govbase`.
 - **Event:** the signed POST `improve.due_check` from the Worker
   (`apps/pipeline-workers`) to the local server. It brings one paper.
-- **Local server:** `apps/improve-agent`. A listener keeps the pool of
+- **Local server:** `apps/improve-parser-sdk-agent`. A listener keeps the pool of
   papers and starts the runs. Each run starts an MCP server of tools.
 - **Round:** one paper of each council of one or more parse runs, their
   checks in a **check run**, and one **fix run**. Both are headless runs
@@ -160,7 +160,7 @@ The numbers are `vars` in `wrangler.jsonc`. The secret
 ## The local server
 
 The listener runs all the time in a Docker container on a VPS. A push
-to `main` of `improve-agent` deploys it over SSH, with no registry. Its
+to `main` of `improve-parser-sdk-agent` deploys it over SSH, with no registry. Its
 work folder and its database are on a volume, which stays when the
 container stops.
 It takes the events on `GOVBASE_EVENT_PORT`, keeps the pool and the
@@ -280,7 +280,7 @@ version of the Docker image.
 The gate tests a fix in the container of the local server, as the user
 `improve-run`, so the code of a fix cannot read the keys of the server.
 It can read what the run has: the Claude token and the deploy key. The `parser-sdk` README gives the commands, and
-`docs/improve-agent-vps-runbook.md` the deploy and check steps.
+`docs/improve-parser-sdk-agent-vps-runbook.md` the deploy and check steps.
 
 - **The folders.** `<work folder>/round-<n>/` holds the papers of the
   check run, `fix/` and `try-<t>/`. `read_faults` writes `fix/`:
@@ -313,9 +313,9 @@ It can read what the run has: the Claude token and the deploy key. The `parser-s
 
 ### The improve loop
 
-- Build this design in `pipeline-workers`, `improve-agent` and
+- Build this design in `pipeline-workers`, `improve-parser-sdk-agent` and
   `parser-sdk` (the gate of a round, and the counts of pull requests),
-  then change `docs/improve-agent-vps-runbook.md`.
+  then change `docs/improve-parser-sdk-agent-vps-runbook.md`.
 - Prove that a subagent runs at its own model and effort, that several
   subagents can run at once on one plan, and that `/improve-check`
   starts the skill.

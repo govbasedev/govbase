@@ -1,13 +1,13 @@
 # The improve agent on a VPS
 
-Status: built on the branch `improve/vps` of `improve-agent`, 19
+Status: built on the branch `improve/vps` of `improve-parser-sdk-agent`, 19
 December 2026, not deployed. This design then goes into
 `improve-by-mcp-events.md`, and this file is deleted.
 
 ## Goal
 
 The improve agent runs all the time as one Docker image on a VPS. A
-push to `main` of `improve-agent` builds the image and deploys it, with
+push to `main` of `improve-parser-sdk-agent` builds the image and deploys it, with
 no step by the owner. The agent takes the `improve.due_check` events
 that wait on the queue `govbase-improve`, checks the papers with
 Sonnet, fixes the top faults with Opus, and opens one pull request on
@@ -23,7 +23,7 @@ inside the container. Nobody stops the server at `round fixing`.
 
 ## The image
 
-`govbase-improve-agent:<commit id>`, for `linux/amd64`. It holds Bun,
+`govbase-improve-parser-sdk-agent:<commit id>`, for `linux/amd64`. It holds Bun,
 Claude Code at a fixed version, git, make, unzip, ssh, sudo and the
 app. No registry holds it: only GitHub's build machine and the VPS have
 a copy.
@@ -82,7 +82,7 @@ The VPS has no open port but SSH, as the browser VPS.
 
 ## The deploy
 
-One workflow in `improve-agent`:
+One workflow in `improve-parser-sdk-agent`:
 
 1. `check`: `make install` and `make check`. A pull request also
    builds the image.
@@ -95,11 +95,11 @@ One workflow in `improve-agent`:
 `prepare.sh` runs once, by hand, as the admin user with sudo. It installs
 Docker, `ufw`, `fail2ban` and the automatic updates, adds swap, makes
 the user `deploy`, and turns off password login and root login. The
-deploy logs in as `deploy`. The runbook `improve-agent-vps-runbook.md`
+deploy logs in as `deploy`. The runbook `improve-parser-sdk-agent-vps-runbook.md`
 has the steps. A deploy stops a run that is going on. The round starts
 the run again, and that uses one of its 5 tries.
 
-The GitHub secrets of `improve-agent`: `IMPROVE_SSH_KEY`,
+The GitHub secrets of `improve-parser-sdk-agent`: `IMPROVE_SSH_KEY`,
 `IMPROVE_KNOWN_HOSTS`, `IMPROVE_HOST`, `IMPROVE_TUNNEL_TOKEN`,
 `IMPROVE_DEPLOY_KEY`, `GOVBASE_EVENT_SECRET`,
 `GOVBASE_R2_ACCESS_KEY_ID`, `GOVBASE_R2_SECRET_ACCESS_KEY`,
@@ -133,7 +133,7 @@ would push Chrome out of memory.
 
 ## The work
 
-Built in `improve-agent`, with patches for its README and `AGENTS.md`,
+Built in `improve-parser-sdk-agent`, with patches for its README and `AGENTS.md`,
 the `parser-sdk` README and the design. The owner buys
 the VPS, sets the GitHub secrets, stops the Mac containers, and merges.
 

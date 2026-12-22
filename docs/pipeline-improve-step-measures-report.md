@@ -298,7 +298,7 @@ now.
 
 ## 8. The owner's steps
 
-`docs/improve-agent-vps-runbook.md` has the steps that deploy the
+`docs/improve-parser-sdk-agent-vps-runbook.md` has the steps that deploy the
 improve agent. Two later steps are not in it:
 
 1. When Linear has verdicts, which needs `improve.review.mode: person`:

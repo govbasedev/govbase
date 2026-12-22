@@ -3,7 +3,7 @@
 
 GITHUB_ORG   ?=
 APPS_DIR     := apps
-REPOS        := $(addprefix $(APPS_DIR)/,pipeline parser-sdk browser relay site mcp pipeline-workers improve-agent)
+REPOS        := $(addprefix $(APPS_DIR)/,pipeline parser-sdk browser relay site mcp pipeline-workers improve-parser-sdk-agent)
 PRESENT      := $(wildcard $(REPOS))
 
 .PHONY: help clone pull status install hooks check check-agents check-hooks

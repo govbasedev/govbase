@@ -23,7 +23,7 @@ Other documents:
 - The loop and the owner's set-up: `docs/improve-by-mcp-events.md`.
 - The commands and the config fields: the `README.md` of `parser-sdk`
   ("Improve loop") and of `pipeline` ("Parser benchmark").
-- The deploy of the improve agent: `docs/improve-agent-vps-runbook.md`.
+- The deploy of the improve agent: `docs/improve-parser-sdk-agent-vps-runbook.md`.
 
 Words used in this file:
 
@@ -348,7 +348,7 @@ a person first.
 
 ## 13. Set-up that the owner does
 
-`docs/improve-agent-vps-runbook.md` has the steps that deploy the
+`docs/improve-parser-sdk-agent-vps-runbook.md` has the steps that deploy the
 improve agent on its VPS.
 
 ## 14. Open points

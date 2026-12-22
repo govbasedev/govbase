@@ -1,6 +1,6 @@
 # Deploy the improve agent on the VPS-2
 
-This guide moves the improve agent from the Mac to an OVH VPS-2. The app is `apps/improve-agent`. Its old name was `mcp-internal`. Each step says where to work, what to type, and what a good result looks like. Do the steps in order.
+This guide moves the improve agent from the Mac to an OVH VPS-2. The app is `apps/improve-parser-sdk-agent`. Its old name was `mcp-internal`. Each step says where to work, what to type, and what a good result looks like. Do the steps in order.
 
 **Where to work.** Each step starts with one of these words:
 - **Mac:** a terminal on your Mac.
@@ -50,7 +50,7 @@ The VPS code is on the branch `improve/vps`. This step moves `main` to it on the
 
 **Mac.**
 ```
-cd ~/govbase/apps/improve-agent
+cd ~/govbase/apps/improve-parser-sdk-agent
 git status --short
 git merge --ff-only improve/vps
 ls deploy/prepare.sh
@@ -59,7 +59,7 @@ Good: `git status --short` prints nothing. The merge says `Fast-forward`. The la
 
 ### Step 2.3. The values that the deploy needs
 
-The deploy needs ten secrets and one variable. They live in the GitHub Actions settings of `improve-agent`. A wizard asks you for each one in Part 4. A wizard is a script that asks one question at a time. It saves no value in a file.
+The deploy needs ten secrets and one variable. They live in the GitHub Actions settings of `improve-parser-sdk-agent`. A wizard asks you for each one in Part 4. A wizard is a script that asks one question at a time. It saves no value in a file.
 
 | Name | What it is | Where the wizard gets it |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ Good: two files, `improve-actions-key` and `improve-actions-key.pub`.
 
 **Mac.**
 ```
-cd ~/govbase/apps/improve-agent
+cd ~/govbase/apps/improve-parser-sdk-agent
 scp -i <your key> deploy/prepare.sh ~/.govbase/improve-actions-key.pub ubuntu@$VPS:
 ```
 Good: both files are listed with a size.
@@ -168,10 +168,10 @@ If one of the first two fails, use the first window to fix it.
 
 ### Step 4.1. Rename the repository
 
-1. **Browser.** Open the GitHub repository `govbasedev/mcp-internal`. Go to Settings, and change the name to `improve-agent`.
+1. **Browser.** Open the GitHub repository `govbasedev/mcp-internal`. Go to Settings, and change the name to `improve-parser-sdk-agent`.
 2. **Mac.**
    ```
-   git -C ~/govbase/apps/improve-agent remote set-url origin git@github.com:govbasedev/improve-agent.git
+   git -C ~/govbase/apps/improve-parser-sdk-agent remote set-url origin git@github.com:govbasedev/improve-parser-sdk-agent.git
    ```
 
 ### Step 4.2. Check the tunnel
@@ -196,7 +196,7 @@ cloudflared tunnel route dns govbase-improve improve.govbase.co.uk
    If it says you are not signed in, run `bunx wrangler login`.
 2. **Mac.**
    ```
-   cd ~/govbase/apps/improve-agent
+   cd ~/govbase/apps/improve-parser-sdk-agent
    bash deploy/set-secrets.sh
    ```
 
@@ -222,11 +222,11 @@ rm -f ~/.govbase/mcp-internal.env
 
 A ruleset is a GitHub rule for a branch.
 
-### Step 5.1. Protect `main` of `improve-agent`
+### Step 5.1. Protect `main` of `improve-parser-sdk-agent`
 
 The deploy key is a root key in effect. This rule stops a deploy of code that no one reviewed.
 
-**Browser.** Open `govbasedev/improve-agent`. Go to Settings, Rules, Rulesets, New branch ruleset. The name is `protect main`. The target is `main`. Tick Restrict deletions, Block force pushes and Require a pull request before merging. Add the role Repository admin to the bypass list, so that you can still push `main` yourself.
+**Browser.** Open `govbasedev/improve-parser-sdk-agent`. Go to Settings, Rules, Rulesets, New branch ruleset. The name is `protect main`. The target is `main`. Tick Restrict deletions, Block force pushes and Require a pull request before merging. Add the role Repository admin to the bypass list, so that you can still push `main` yourself.
 
 ### Step 5.2. Protect `main` of `parser-sdk`
 
@@ -258,10 +258,10 @@ An error that says `No such container` is fine. Paper messages now wait on the q
 
 1. **Mac.**
    ```
-   cd ~/govbase/apps/improve-agent
+   cd ~/govbase/apps/improve-parser-sdk-agent
    git push origin main
    ```
-2. **Browser.** Open the Actions tab of `govbasedev/improve-agent`. Watch the run `deploy`.
+2. **Browser.** Open the Actions tab of `govbasedev/improve-parser-sdk-agent`. Watch the run `deploy`.
 
    Good: all jobs are green. The last step shows `network`, `improve` and `tunnel` as `running`.
 
@@ -296,7 +296,7 @@ Good:
 
 **VPS**, as `deploy`.
 ```
-docker compose exec improve tail -n 5 /data/improve-agent.log
+docker compose exec improve tail -n 5 /data/improve-parser-sdk-agent.log
 docker compose logs tunnel | grep -c "Registered tunnel connection"
 ```
 Good:
@@ -383,9 +383,9 @@ docker volume rm govbase-improve && docker image rm govbase-mcp-internal
 
 **VPS**, as `deploy`, in `/opt/govbase-improve`. List the last three images.
 ```
-docker image ls govbase-improve-agent
+docker image ls govbase-improve-parser-sdk-agent
 ```
-Edit `.env`. Set `IMAGE=` to an older `govbase-improve-agent:<commit id>`. Then run `docker compose up -d`.
+Edit `.env`. Set `IMAGE=` to an older `govbase-improve-parser-sdk-agent:<commit id>`. Then run `docker compose up -d`.
 
 ### Change one secret
 

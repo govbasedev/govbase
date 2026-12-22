@@ -5,16 +5,16 @@ folders. `apps/` holds independent app repositories side by
 side so an agent can work across them. `docs/` holds the shared design
 documents.
 
-| Folder                  | GitHub repository | Language                          |
-| ----------------------- | ----------------- | --------------------------------- |
-| `apps/pipeline`         | pipeline          | TypeScript, on Bun                |
-| `apps/parser-sdk`       | parser-sdk        | TypeScript, on Bun                |
-| `apps/browser`          | browser           | TypeScript, on Bun                |
-| `apps/relay`            | relay             | nginx config, bash                |
-| `apps/site`             | site              | TypeScript, on Bun, with Astro    |
-| `apps/mcp`              | mcp               | TypeScript, on Cloudflare Workers |
-| `apps/pipeline-workers` | pipeline-workers  | TypeScript, on Cloudflare Workers |
-| `apps/improve-agent`    | improve-agent     | TypeScript, on Bun                |
+| Folder                          | GitHub repository        | Language                          |
+| ------------------------------- | ------------------------ | --------------------------------- |
+| `apps/pipeline`                 | pipeline                 | TypeScript, on Bun                |
+| `apps/parser-sdk`               | parser-sdk               | TypeScript, on Bun                |
+| `apps/browser`                  | browser                  | TypeScript, on Bun                |
+| `apps/relay`                    | relay                    | nginx config, bash                |
+| `apps/site`                     | site                     | TypeScript, on Bun, with Astro    |
+| `apps/mcp`                      | mcp                      | TypeScript, on Cloudflare Workers |
+| `apps/pipeline-workers`         | pipeline-workers         | TypeScript, on Cloudflare Workers |
+| `apps/improve-parser-sdk-agent` | improve-parser-sdk-agent | TypeScript, on Bun                |
 
 Each app folder is its own git repository. The workspace repository
 ignores them. The workspace tracks this file, `README.md`, `Makefile`,
