@@ -247,35 +247,14 @@ more.
 1. Wait for the email of OVHcloud that the VPS is ready. The console
    shows its address in Bare Metal Cloud, VPS. The email gives a link
    to the password of the user `ubuntu`.
-2. Make an SSH key for the deploy, on the Mac. You also log in with it:
+2. Follow Part 2 of `docs/improve-agent-vps-runbook.md`. It makes the
+   deploy key `~/.govbase/improve-actions-key`, runs `deploy/prepare.sh`
+   once on the VPS, and makes the VPS safe: SSH keys only, no root
+   login, a firewall, automatic updates and an egress filter. Good: the
+   checks of its step 5 pass.
 
-   ```sh
-   mkdir -p ~/.govbase
-   ssh-keygen -t ed25519 -N '' -C govbase-improve-actions -f ~/.govbase/improve-actions-key
-   ```
-
-3. Put the key on the VPS. The first command asks for the password of
-   `ubuntu`. The second copies the key to `root`, because the deploy
-   logs in as `root`:
-
-   ```sh
-   ssh-copy-id -i ~/.govbase/improve-actions-key.pub ubuntu@<VPS address>
-   ssh -t -i ~/.govbase/improve-actions-key ubuntu@<VPS address> 'sudo install -d -m 700 /root/.ssh && sudo install -m 600 /home/ubuntu/.ssh/authorized_keys /root/.ssh/authorized_keys'
-   ```
-
-4. Check that you can log in: `ssh -i ~/.govbase/improve-actions-key root@<VPS address> true`.
-   Good: no error.
-5. Turn off the password log-in, so only the key can log in:
-
-   ```sh
-   ssh -i ~/.govbase/improve-actions-key root@<VPS address> "echo 'PasswordAuthentication no' > /etc/ssh/sshd_config.d/00-govbase.conf && systemctl reload ssh"
-   ```
-
-   Good: step 4 still works.
-
-You do not install anything on the VPS. Each deploy runs
-`deploy/prepare.sh` of `improve-agent`, which installs Docker and the
-firewall, and adds 4 GB of swap.
+The deploy logs in as the user `deploy`, not as `root`. It needs no
+other setup on the VPS.
 
 ### 1.10 The GitHub secrets of improve-agent
 
@@ -336,7 +315,7 @@ its input, so the value is never on the screen.
    commands of sections 2 and 3 run there:
 
    ```sh
-   ssh -i ~/.govbase/improve-actions-key root@<VPS address>
+   ssh -i ~/.govbase/improve-actions-key deploy@<VPS address>
    cd /opt/govbase-improve
    ```
 

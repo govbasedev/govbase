@@ -69,8 +69,10 @@ key. It gets the same network as `make check`, which already runs it.
 
 `/opt/govbase-improve/docker-compose.yml` runs three services:
 
-- `network`: a `pause` container that holds the network, so the other
-  two can each restart.
+- `network`: the egress container. It holds the network, so the other
+  two can each restart, and it drops all traffic that leaves, except
+  DNS and ports 22, 443 and 7844 to the domains of
+  `docker/egress/allowed.list`.
 - `improve`: the image, the volume at `/data`, the secrets file, and
   `restart: unless-stopped`.
 - `tunnel`: `cloudflared` with the token of the tunnel
@@ -90,8 +92,11 @@ One workflow in `improve-agent`:
    run `docker compose up -d`. The VPS keeps the last 3 images, so a
    roll back points the compose file at an older one.
 
-`prepare.sh` runs at each deploy, and adds only what is missing:
-Docker, `ufw`, swap and the folder. A deploy stops a run that is going on. The round starts
+`prepare.sh` runs once, by hand, as the admin user with sudo. It installs
+Docker, `ufw`, `fail2ban` and the automatic updates, adds swap, makes
+the user `deploy`, and turns off password login and root login. The
+deploy logs in as `deploy`. The runbook `improve-agent-vps-runbook.md`
+has the steps. A deploy stops a run that is going on. The round starts
 the run again, and that uses one of its 5 tries.
 
 The GitHub secrets of `improve-agent`: `IMPROVE_SSH_KEY`,
