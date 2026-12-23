@@ -104,9 +104,9 @@ the events that it took. When the file is lost, the record starts again.
 The Worker reads `govbase` and R2, and sends events. It writes nothing.
 The queue holds the R2 messages (`action`, `bucket`, `object.key`,
 `object.size`, `object.eTag`, `eventTime`). Only a key
-`documents/<documentId>.md` starts work. The consumer takes at most 5
+`documents/<documentId>.md` starts work. The consumer takes at most 20
 batches at the same time, and the messages of one batch one by one:
-`max_concurrency` 5, `max_batch_size` 10, `max_retries` 100,
+`max_concurrency` 20, `max_batch_size` 10, `max_retries` 100,
 `retry_delay` 900.
 
 | Case | What the Worker does |
