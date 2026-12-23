@@ -1,7 +1,9 @@
 # The content agent
 
-Status: the owner agreed this baseline on 2026-12-23. Nothing is built.
-The owner wants to start from it and then change it step by step.
+Status: the owner agreed this baseline on 2026-12-23. The owner wants
+to start from it and then change it step by step. The first part is
+written in `apps/content-agent`: the listener, the record and the
+judge. It is not deployed. The Worker does not send the event yet.
 
 This is the design of `content-agent`, a new app of Govbase. It runs
 all the time on its own VPS. It takes each new paper, asks Jev about
@@ -105,9 +107,12 @@ complete:
   version of the parse. This is the rule of the content step today.
 - R2 sends no message for `scans/` today. The owner adds one
   notification rule for it, to the same queue.
-- The body is the body of `improve.due_check`, with `eventType`
-  `content.due_check`, and with `parseRunId` and `scanRunId`.
-  `scanRunId` is empty for a paper with no scanned page.
+- The body has its own shape, which the README of `content-agent`
+  gives: `eventType`, `documentId`, `parseRunId`, `scanRunId`,
+  `sourceId`, `sourceSlug`, `sourceName`, `nation`, `paperTitle`,
+  `paperUrl`, `paperPosition`, `meetingTitle` and `meetingDate`.
+  `scanRunId` is empty for a paper with no scanned page. The body
+  holds no word count, because the agent counts the words itself.
 - The event id is a hash of the document id, the parse run id and the
   scan run id. So a second send of the same text gets the answer 409.
 - The Worker does not use its word limit for the content event of a
@@ -124,14 +129,27 @@ The agent skips a paper, and never asks Jev about it, when:
 
 - its `meetingDate` is empty, or is more than
   `GOVBASE_MEETING_WINDOW_IN_DAYS` (30) days old. So a run of the
-  pipeline over old dates makes no article.
+  pipeline over old dates makes no article. The listener checks this
+  before it saves the paper. The judge checks it again before it reads
+  a file, because a paper that waits for a try can become too old.
 - the record holds an article for the same document. A paper gets one
   article at most, also after a new parse.
 
+A paper that the listener skips for its date is not saved, when the
+record does not hold it. The record keeps no event id for a skipped
+event. So a second send of the same event gets 202 with `skipped`
+again, not 409.
+
+A newer event of a paper that waits, or that is judged, takes the
+place of the older one. The judgment of the older text is dropped.
+This is also true for a newer event that the listener skips for its
+date: the paper in the record gets the state `skipped`.
+
 ## The judge
 
-The agent asks Jev about each paper when its event comes. Jev has no
-batch API, and it is cheap, so each request is a live call.
+The judge looks at the record once a minute, and asks Jev about each
+paper that waits. Jev has no batch API, and it is cheap, so each
+request is a live call.
 
 - The agent reads `documents/<id>.md` from R2. When the event has a
   `scanRunId`, it also reads `scans/<id>.md`, and puts the words of
@@ -146,11 +164,22 @@ batch API, and it is cheap, so each request is a live call.
 - The agent does not use the parser SDK. It counts words with the rule
   of the Worker: a word is a run of text with no space that holds a
   letter or a digit.
+- A try fails when a file is not in R2, when R2 or Jev fails, or when
+  a reply of Jev lacks an answer. The paper waits
+  `GOVBASE_JUDGE_RETRY_WAIT_IN_MINUTES` (15), and fails for good after
+  `GOVBASE_JUDGE_MOST_TRIES` (5) tries.
+- The judge counts a try in the record before it reads a file or asks
+  Jev. So when the record cannot be written, nothing goes to Jev.
+- The judge checks the meeting date before each request to Jev.
+- A part that is too large for Jev is saved as refused. It gets no
+  news value.
 
 **The stops.** Today a person sees a part before anything is written,
 so the limits are only warnings in the issue. Now a model writes
 first, so each limit stops a part:
 
+- The title is the name of a meeting formality, such as apologies.
+- The titles do not name a matter of news.
 - It names or identifies a private person.
 - It is the case of one person or one household.
 - It is marked exempt, confidential or restricted.
@@ -271,7 +300,8 @@ The record is one SQLite file on the volume of the VPS. It holds:
 | ---------------- | ---------------------------------------------------------- |
 | `taken_events`   | event id that the listener took                            |
 | `taken_messages` | webhook of Linear or callback of OpenRouter that it took   |
-| `papers`         | paper: its facts, its run ids, its state and its answers   |
+| `papers`         | paper: its facts, its run ids, its state and its try count |
+| `parts`          | part of a judged paper: its news value and its answers     |
 | `rounds`         | round: its state and its batch                             |
 | `articles`       | article: its paper, its issue, its state and its try count |
 
@@ -350,6 +380,15 @@ The rows of `runs` with the step `content` stay as they are.
 - A message is lost when a server is down for about 25 hours, as for
   the improve agent.
 - What the Worker does when the row of a scan is not saved yet.
+- A failed paper is not tried again. A failure of Jev or R2, or a
+  wrong key, that lasts about one hour fails every paper that waits.
+  Only a new parse or a new scan brings such a paper back.
+- The content step of the pipeline stops at 5,000 requests to Jev in
+  a run. The agent has no such limit.
+- A try that fails sends every part of the paper to Jev again, as the
+  content step does today.
+- A read from R2 has no time limit of its own. Bun ends a read that
+  hangs after 6 minutes.
 
 ## Order of work
 

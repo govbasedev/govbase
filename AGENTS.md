@@ -15,6 +15,7 @@ documents.
 | `apps/mcp`                      | mcp                      | TypeScript, on Cloudflare Workers |
 | `apps/pipeline-workers`         | pipeline-workers         | TypeScript, on Cloudflare Workers |
 | `apps/improve-parser-sdk-agent` | improve-parser-sdk-agent | TypeScript, on Bun                |
+| `apps/content-agent`            | content-agent            | TypeScript, on Bun                |
 
 Each app folder is its own git repository. The workspace repository
 ignores them. The workspace tracks this file, `README.md`, `Makefile`,
