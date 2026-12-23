@@ -25,7 +25,7 @@ Part 3 and the deploy build all of this.
 | Root login | Root cannot log in. Only `govbase` and your own user may. If the SSH server refuses the new settings, the script removes them, so it cannot lock you out. |
 | Open ports | `ufw`, the firewall, lets in SSH only. |
 | A stolen key of the leader | The worker takes that key from the address of the leader only. |
-| Old software | Security updates install by themselves. A server restarts at 01:30 UTC when an update needs it. The morning run starts at 06:00 UK time, because some councils block requests at night. |
+| Old software | Security updates install by themselves at 02:00 UK time. A server restarts at 03:30 UTC when an update needs it. The morning run starts at 06:00 UK time, because some councils block requests at night. |
 | Secrets on disk | Only the user `govbase` on the leader reads them. The worker holds them only inside the container of a task, until the task ends. |
 | A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 7 says how to replace the secrets. |
 
@@ -204,7 +204,14 @@ Good:
 
 If one of the first three fails, use the open windows to fix it.
 
-Run this block one time only. `fail2ban` blocks an address after some failed logins. If a server stops answering, that is the block. It ends by itself after about 10 minutes.
+Then check the time of the updates:
+```
+ssh -i <your key> ubuntu@$LEADER 'systemctl list-timers --no-pager apt-daily-upgrade.timer'
+ssh -i <your key> ubuntu@$WORKER 'systemctl list-timers --no-pager apt-daily-upgrade.timer'
+```
+Good: the column `NEXT` shows a time from 02:00 to 02:10 UTC in winter, and one hour earlier in summer.
+
+Run the first block one time only. `fail2ban` blocks an address after some failed logins. If a server stops answering, that is the block. It ends by itself after about 10 minutes.
 
 ## Part 4. Set the secrets
 
@@ -369,7 +376,7 @@ cd /opt/govbase/pipeline/tools/vps
 Press Ctrl-C to stop a run. It removes the containers of the run on both servers. Wait 10 minutes before you start the same step again. Before that, the run guard still sees the old run, and the new one says `run skipped`.
 
 Two times of the day matter for a long run:
-- **01:30 UTC:** a server can restart for an update. That stops the run. Wait 10 minutes, then start it again. It does only the work that is left.
+- **02:00 UK time to 03:30 UTC:** updates install, and then a server can restart. A restart of the leader stops the run. Wait 10 minutes, then start it again. It does only the work that is left. After a restart of the worker, the leader starts the stopped tasks again by itself.
 - **06:00 UK time:** the morning run starts, and it fails while your run holds a step. So turn the morning run off first, as the next part says.
 
 ### Stop the morning run
