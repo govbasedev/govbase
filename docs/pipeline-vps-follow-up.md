@@ -15,7 +15,7 @@ Words used here:
 | 03:30 UTC | A server restarts, if an update needs it |
 | 06:00 UK time | The first morning run starts, for all councils |
 
-Do not start a run on the Mac or in Cloud Run while the morning run is going.
+Do not start a run on the Mac while the morning run is going.
 
 ## Thursday: check these
 
@@ -52,8 +52,6 @@ All commands run on the Mac.
 
 - [ ] Make a heartbeat in UptimeRobot, then run `bash tools/vps/setSecrets.sh` in `apps/pipeline`, and run the deploy again. Until then, no heartbeat warns you when a run fails.
 
-## After a week of good runs
-
-- [ ] Remove Cloud Run: see **Remove Cloud Run** in Part 7 of the runbook.
+- [ ] Close the Google billing account, if it is still open: `https://console.cloud.google.com/billing`. Both Google projects were deleted on 23 December 2026.
 
 Delete this file when every box is ticked.

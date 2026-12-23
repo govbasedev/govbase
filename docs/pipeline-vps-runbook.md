@@ -1,6 +1,6 @@
 # Deploy the pipeline on two servers
 
-This guide moves the pipeline from Google Cloud Run to two OVH servers, each with 6 vCores and 24 GB. The app is `apps/pipeline`. Each step says where to work, what to type, and what a good result looks like. Do the steps in order.
+This guide sets up the pipeline on two OVH servers, each with 6 vCores and 24 GB. The app is `apps/pipeline`. Each step says where to work, what to type, and what a good result looks like. Do the steps in order.
 
 **Where to work.** Each step starts with one of these words:
 - **Mac:** a terminal on your Mac.
@@ -37,18 +37,15 @@ Two limits stay:
 
 ### Step 2.1. The tools
 
-**Mac.** You need `gh`, `bun` and `gcloud`. Sign in to both services.
+**Mac.** You need `gh`, the GitHub tool, and `bun`.
 ```
 gh auth status
-gcloud auth login
 ```
 If `gh auth status` says you are not signed in, run `gh auth login`.
 
 ### Step 2.2. Use `main`
 
 The code for the servers is on `main` on your Mac. Nothing deploys until Step 6.2.
-
-After this step, your folder has no `cloud:` commands any more. So finish each Cloud Run job first.
 
 1. **Mac.**
    ```
@@ -91,10 +88,10 @@ The deploy reads twelve secrets from the GitHub Actions settings of `pipeline`. 
 | `VPS_KNOWN_HOSTS` | The host keys of both servers | It reads them from the servers |
 | `VPS_SSH_KEY` | The private key of the deploy | The file of Step 3.2 |
 | `PARSER_SDK_DEPLOY_KEY` | The key that reads `parser-sdk` | GitHub has it already |
-| `GOVBASE_RELAY_TOKEN` | The token of the relay | It copies it from Google |
-| `GOVBASE_BROWSER_TOKEN` | The token of the browser service | It copies it from Google |
-| `GOVBASE_D1_API_TOKEN` | The token of the database | It copies it from Google |
-| `GOVBASE_GRAFANA_API_TOKEN` | The token that sends metrics | It copies it from Google |
+| `GOVBASE_RELAY_TOKEN` | The token of the relay | You paste it from the relay server |
+| `GOVBASE_BROWSER_TOKEN` | The token of the browser service | You paste it from the browser server |
+| `GOVBASE_D1_API_TOKEN` | The token of the database | You paste it from Cloudflare |
+| `GOVBASE_GRAFANA_API_TOKEN` | The token that sends metrics | You paste it from Grafana Cloud |
 | `GOVBASE_R2_ACCESS_KEY_ID` | The id of the new R2 key | You paste it from Cloudflare |
 | `GOVBASE_R2_SECRET_ACCESS_KEY` | The secret of the new R2 key | You paste it from Cloudflare |
 | `GOVBASE_HEARTBEAT_URL` | The heartbeat address. You can leave it out | You paste it from UptimeRobot |
@@ -244,16 +241,15 @@ The key of the deploy is a root key in effect. This rule stops a deploy of code 
 
 Nobody has run these scripts on a real server. This part is the first test. If a step fails, send its output to Claude. The output holds no secret.
 
-### Step 6.1. Stop the other starters
+### Step 6.1. Stop the starter on the Mac
 
 Only the leader may start the morning run.
 
-1. **Mac.**
-   ```
-   launchctl list | grep govbase
-   ```
-   Good: it prints nothing. If it prints `uk.co.govbase.pipeline`, run `launchctl unload ~/Library/LaunchAgents/uk.co.govbase.pipeline.plist`.
-2. **Browser.** Open Cloud Run in the Google console. Check that no job runs, and that no schedule starts one.
+**Mac.**
+```
+launchctl list | grep govbase
+```
+Good: it prints nothing. If it prints `uk.co.govbase.pipeline`, run `launchctl unload ~/Library/LaunchAgents/uk.co.govbase.pipeline.plist`.
 
 ### Step 6.2. Push and watch
 
@@ -391,7 +387,7 @@ To turn it on again, use the command of Step 6.6. The run then starts at the nex
 
 ### Change one secret
 
-1. **Mac.** Run the wizard of Step 4.1. Answer `y` only for the secret that you change, and paste the new value. The wizard copies from Google only when GitHub holds no value.
+1. **Mac.** Run the wizard of Step 4.1. Answer `y` only for the secret that you change, and paste the new value.
 2. **Browser.** In the Actions tab, choose `check`, then **Run workflow**, with the branch `main`. The next task uses the new value.
 
 ### Work without the worker
@@ -414,15 +410,6 @@ The next run uses it on both servers. The next deploy puts the newest one back.
 ### Change the timer or the setup
 
 A deploy does not change the timer, the firewall or the SSH settings. After a change to `installHost.sh`, `govbase-pipeline.service` or `govbase-pipeline.timer`, do Step 3.4 and Step 3.5 again. Do Step 3.6 too when `installHost.sh` changed. Do this when no step runs.
-
-### Remove Cloud Run
-
-Do this after a week of good morning runs.
-
-1. **Browser.** In the Google console, delete the Cloud Run jobs of the pipeline, their images, the secrets `govbase-pipeline-dev-config` and `govbase-pipeline-dev-heavy-config`, and the old guard bucket.
-2. **Browser.** In the GitHub Actions settings of `pipeline`, delete the secrets that only the Google deploy used. Keep the twelve of Step 2.4.
-
-After this, the wizard cannot copy the four tokens any more. It asks you to paste each one.
 
 ### Replace everything
 
