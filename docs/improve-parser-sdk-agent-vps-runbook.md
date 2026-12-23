@@ -207,6 +207,7 @@ The wizard has nine stages. Each stage shows one value, where to find it, and wh
 - A warning in yellow means that a stage set nothing. Do what it says.
 - You can stop with Ctrl-C, and run it again later.
 - The Claude stage needs a second terminal window for `claude setup-token`.
+- The R2 stage: make the token for the bucket `govbase` (EU) only, with **Apply to specific buckets only**. Paste the two values under **S3 clients**, not **Token value**. The wizard refuses a value with the wrong length.
 
 Good: the last screen says `GitHub holds the eleven secrets and the variable`. If it says `Not done`, it names each missing value. Fix the cause, then run the wizard again.
 
@@ -379,6 +380,13 @@ docker volume rm govbase-improve && docker image rm govbase-mcp-internal
 ### If the agent loses the network
 
 **VPS**, as `deploy`, in `/opt/govbase-improve`: `docker compose up -d --force-recreate`.
+
+### If the agent cannot read R2
+
+The log shows `error: paper store failed` with a reason, such as `AccessDenied`. The run saves no result, so no paper is lost. The agent tries the check again after 60 minutes, five times at most.
+
+1. **Mac.** Run the wizard, and answer `y` only at stage 6, the R2 key.
+2. **Mac.** Deploy again: push to `main`, or run the newest `deploy` run again.
 
 ### Roll back
 

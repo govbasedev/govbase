@@ -34,7 +34,10 @@ this design from 2026-12-16 to 2026-12-18.
 4. The check run (Sonnet, effort low) gives the papers to subagents
    (the same model), a few papers each. A subagent reads each paper
    with `read_paper`, compares the two texts, and saves the result with
-   `save_paper_result`: clean, unreadable, or fault reports.
+   `save_paper_result`: clean, unreadable, or fault reports. When R2
+   cannot be read, the server failed, not the paper: the tools save no
+   `unreadable` result, the run stops, and the server starts the check
+   again later.
 5. The check run makes the faults, ranks them, and saves the ranking
    with `save_ranking`.
 6. When the ranking holds a fault, the fix run (Opus, effort medium)
