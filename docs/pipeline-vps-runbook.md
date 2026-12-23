@@ -13,7 +13,7 @@ Words to know:
 - The **worker** is the server that only runs the tasks that the leader gives it.
 - A **secret** is a password that a program needs.
 - The **run guard** stops two runs of one step at the same time. It is one column in the table `runs` of the database.
-- A **heartbeat** is a web address that the leader calls after a good night. No call means an alert.
+- A **heartbeat** is a web address that the leader calls after a good morning run. No call means an alert.
 
 ## Part 1. What makes the servers safe
 
@@ -25,7 +25,7 @@ Part 3 and the deploy build all of this.
 | Root login | Root cannot log in. Only `govbase` and your own user may. If the SSH server refuses the new settings, the script removes them, so it cannot lock you out. |
 | Open ports | `ufw`, the firewall, lets in SSH only. |
 | A stolen key of the leader | The worker takes that key from the address of the leader only. |
-| Old software | Security updates install by themselves. A server restarts at 01:30 UTC when an update needs it. The nightly run starts at 02:00 UTC. |
+| Old software | Security updates install by themselves. A server restarts at 01:30 UTC when an update needs it. The morning run starts at 06:00 UK time, because some councils block requests at night. |
 | Secrets on disk | Only the user `govbase` on the leader reads them. The worker holds them only inside the container of a task, until the task ends. |
 | A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 7 says how to replace the secrets. |
 
@@ -239,7 +239,7 @@ Nobody has run these scripts on a real server. This part is the first test. If a
 
 ### Step 6.1. Stop the other starters
 
-Only the leader may start the nightly run.
+Only the leader may start the morning run.
 
 1. **Mac.**
    ```
@@ -307,7 +307,7 @@ If something is wrong:
 
 Good: the parse board shows the instances 0 to 9 at the time of your run.
 
-### Step 6.6. Turn on the nightly run
+### Step 6.6. Turn on the morning run
 
 Do this only after Step 6.4 ended well.
 
@@ -315,7 +315,7 @@ Do this only after Step 6.4 ended well.
 ```
 ssh -t -i <your key> ubuntu@$LEADER 'sudo systemctl enable --now govbase-pipeline.timer && systemctl list-timers --no-pager govbase-pipeline.timer'
 ```
-Good: the column `NEXT` shows 02:00 UTC.
+Good: the column `NEXT` shows 06:00 UTC in winter, and 05:00 UTC in summer. Both are 06:00 UK time.
 
 ### Step 6.7. Check the open ports
 
@@ -339,11 +339,11 @@ Wait two minutes. Then do Step 6.3 again, and look at the timer:
 ```
 ssh -i <your key> ubuntu@$LEADER 'systemctl list-timers --no-pager govbase-pipeline.timer'
 ```
-Good: both servers answer, and `NEXT` shows 02:00 UTC.
+Good: both servers answer, and `NEXT` shows the same time as in Step 6.6.
 
-### Step 6.9. Check the first night
+### Step 6.9. Check the first morning run
 
-**Mac**, the next morning.
+**Mac**, on the day that `NEXT` showed in Step 6.6, when the run has ended.
 ```
 ssh -t -i <your key> ubuntu@$LEADER 'sudo journalctl -u govbase-pipeline.service --since today --no-pager | grep -v "{" | tail -n 20'
 ```
@@ -370,17 +370,17 @@ Press Ctrl-C to stop a run. It removes the containers of the run on both servers
 
 Two times of the day matter for a long run:
 - **01:30 UTC:** a server can restart for an update. That stops the run. Wait 10 minutes, then start it again. It does only the work that is left.
-- **02:00 UTC:** the nightly run starts, and it fails while your run holds a step. So turn the nightly run off first, as the next part says.
+- **06:00 UK time:** the morning run starts, and it fails while your run holds a step. So turn the morning run off first, as the next part says.
 
-### Stop the nightly run
+### Stop the morning run
 
 **Mac.**
 ```
 ssh -t -i <your key> ubuntu@$LEADER 'sudo systemctl disable --now govbase-pipeline.timer'
 ```
-To stop a night that is going on, run `sudo systemctl stop govbase-pipeline.service` on the leader.
+To stop a run that is going on, run `sudo systemctl stop govbase-pipeline.service` on the leader.
 
-To turn it on again, use the command of Step 6.6. When a 02:00 passed while it was off, a full run starts at once.
+To turn it on again, use the command of Step 6.6. The run then starts at the next 06:00. A run that was missed is not made up, so nothing starts at night. To make it up, start the chain by hand.
 
 ### Change one secret
 
@@ -410,7 +410,7 @@ A deploy does not change the timer, the firewall or the SSH settings. After a ch
 
 ### Remove Cloud Run
 
-Do this after a week of good nights.
+Do this after a week of good morning runs.
 
 1. **Browser.** In the Google console, delete the Cloud Run jobs of the pipeline, their images, the secrets `govbase-pipeline-dev-config` and `govbase-pipeline-dev-heavy-config`, and the old guard bucket.
 2. **Browser.** In the GitHub Actions settings of `pipeline`, delete the secrets that only the Google deploy used. Keep the twelve of Step 2.4.
