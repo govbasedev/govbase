@@ -138,6 +138,13 @@ complete:
 - A paper with no scanned page gets the content event by the rules of
   the improve event. So a paper with fewer than 150 words, with a
   missing file, or with no row of its parse run gets neither event.
+- A new parse of a paper with scanned pages sends no content event by
+  itself, also when its scan is current. The owner decided on
+  24 December 2026 to keep the table as it is. The pipeline scans such
+  a paper again only when the SDK version of the new parse is another
+  one, and that scan sends the event. A new parse by the same SDK
+  version reads the same bytes, so it gives no new text to judge, and
+  the agent does not hear of the paper again.
 
 The agent answers as the improve agent does: 413, 401, 409, 400 and
 202. The 202 answer gives `outcome`: `pooled` or `skipped`.
@@ -413,20 +420,14 @@ The rows of `runs` with the step `content` stay as they are.
 - A paper that was parsed before the Worker sends the content event
   gets no event. A new parse of a paper with no scanned page sends
   one, and a new scan of a paper with scanned pages sends one.
-- A new parse of a paper with scanned pages sends no content event by
-  itself, by the table of **The events**. The pipeline scans such a
-  paper again only when the SDK version of the new parse is another
-  one. So after a new parse by the same SDK version, the agent does
-  not hear of the paper again. The Worker could send the content event
-  with the parsed text when a current scan exists. That changes the
-  table, so it waits for the owner.
 - A failed paper is not tried again. A failure of Jev or R2, or a
   wrong key, that lasts about 4 hours fails every paper that waits:
   the deploy sets 5 tries with 60 minutes between them. Only a new
-  event of the paper brings it back. The two points before this one
-  say when the Worker sends one. Nothing checks the
-  two keys at a deploy, so the first failed try is the first sign of
-  a wrong key.
+  event of the paper brings it back: a new parse of a paper with no
+  scanned page, or a new scan of a paper with scanned pages. So a
+  failed paper with scanned pages comes back only with a new SDK
+  version. Nothing checks the two keys at a deploy, so the first
+  failed try is the first sign of a wrong key.
 - The content step of the pipeline stops at 5,000 requests to Jev in
   a run. The agent has no such limit.
 - A try that fails sends every part of the paper to Jev again, as the
