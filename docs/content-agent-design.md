@@ -2,8 +2,10 @@
 
 Status: the owner agreed this baseline on 2026-12-23. The owner wants
 to start from it and then change it step by step. The first part is
-written in `apps/content-agent`: the listener, the record and the
-judge. It is not deployed. The Worker does not send the event yet.
+written in `apps/content-agent`: the listener, the record, the judge,
+the Docker image, the deploy and the wizard that sets the secrets. It
+is not deployed: `docs/content-agent-vps-runbook.md` has the steps of
+the owner. The Worker does not send the event yet.
 
 This is the design of `content-agent`, a new app of Govbase. It runs
 all the time on its own VPS. It takes each new paper, asks Jev about
@@ -325,8 +327,22 @@ agent: the network container, the app, and `cloudflared`.
 - The VPS has no open port but SSH.
 - A push to `main` builds the image and deploys it, as for the improve
   agent.
+- The VPS installs its security updates at 02:00 UK time, and restarts
+  at 03:30 UTC when an update needs it. The servers of the pipeline
+  and the VPS of the improve agent have the same two times. So none
+  of them updates or restarts during the morning run of the pipeline
+  at 06:00 UK time. The servers of the relay and of the browser do
+  not have these times yet.
 
-The secrets, as GitHub secrets of `content-agent`:
+Built today: the list of the network container holds Jev, R2 and the
+tunnel only. The tunnel sends every path to the listener, and the
+listener answers `/events` only: each other path gets 404. Each later
+part adds its own service and path.
+
+The secrets, as GitHub secrets of `content-agent`. The owner sets
+them with the wizard `deploy/set-secrets.sh`, and GitHub Actions
+writes them on the VPS at each deploy. The first eight exist today.
+The Worker holds the secret of the events as `CONTENT_EVENT_SECRET`.
 
 | Secret                                         | What it is                           |
 | ---------------------------------------------- | ------------------------------------ |
@@ -381,8 +397,11 @@ The rows of `runs` with the step `content` stay as they are.
   the improve agent.
 - What the Worker does when the row of a scan is not saved yet.
 - A failed paper is not tried again. A failure of Jev or R2, or a
-  wrong key, that lasts about one hour fails every paper that waits.
-  Only a new parse or a new scan brings such a paper back.
+  wrong key, that lasts about 4 hours fails every paper that waits:
+  the deploy sets 5 tries with 60 minutes between them. Only a new
+  parse or a new scan brings such a paper back. Nothing checks the
+  two keys at a deploy, so the first failed try is the first sign of
+  a wrong key.
 - The content step of the pipeline stops at 5,000 requests to Jev in
   a run. The agent has no such limit.
 - A try that fails sends every part of the paper to Jev again, as the

@@ -172,6 +172,16 @@ name.
 - One `README.md` at the app root is the only documentation. The
   `check` target depends on `check-docs`, which fails if any other
   documentation file exists.
+- A server that an app sets up installs its security updates at
+  02:00 UK time, and restarts at 03:30 UTC when an update needs it.
+  So it does not update or restart during the morning run of the
+  pipeline, which starts at 06:00 UK time. Three setup scripts set
+  both times: `tools/vps/installHost.sh` in `pipeline`, and
+  `deploy/prepare.sh` in `improve-parser-sdk-agent` and in
+  `content-agent`. Ask the owner before you change a time, and change
+  the three files in the same piece of work. The servers of `relay`
+  and `browser` do not have these times yet: no file of those apps
+  sets an update time or a restart time.
 
 ## Adding an app
 

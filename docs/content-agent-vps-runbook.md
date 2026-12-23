@@ -1,0 +1,398 @@
+# Deploy the content agent on its VPS
+
+This guide puts the content agent on its own OVH VPS. The app is `apps/content-agent`. Each step says where to work, what to type, and what a good result looks like. Do the steps in order.
+
+**Where to work.** Each step starts with one of these words:
+- **Mac:** a terminal on your Mac.
+- **VPS:** a terminal on the VPS, after you log in with SSH.
+- **Browser:** a web page.
+
+**What the agent does today.** It listens for events, and asks Jev about each paper. It writes no article. The Worker `pipeline-workers` does not send the event yet, so the agent takes no event after this guide. That change comes next.
+
+## Part 1. What makes the VPS safe
+
+**Words used in this section**
+- **SSH** logs you in to another computer, with a key and not a password.
+- A **secret** is a password that a program needs.
+- **Egress** means traffic that leaves the VPS.
+- A **tunnel** is a Cloudflare connection that brings events to the VPS, with no open port.
+
+Part 3 and the deploy build all of this.
+
+| Risk | What stops it |
+| --- | --- |
+| Password guessing | SSH takes keys only. `fail2ban` blocks an address that keeps failing. |
+| Root login | Root cannot log in. Only `deploy` and your admin user may. If the SSH server refuses the new settings, the script removes them, so it cannot lock you out. |
+| Open ports | `ufw`, the firewall, lets in SSH only. The compose file has no `ports:` line. |
+| Old software | Security updates install by themselves at 02:00 UK time. The VPS restarts at 03:30 UTC when an update needs it. A systemd unit starts the services again after each restart. |
+| Secrets on disk | Only `deploy` reads `.env`, which holds the secrets. Your admin user reads it only with `sudo`. |
+| A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 443 and 7844 to the domains in `docker/egress/allowed.list`: Jev, R2 and the tunnel. IPv6 is off. The agent runs as the user `bun`, with no right of root. |
+| A request to a council | No address of a council is in the list, so the agent cannot request one. |
+| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 7 says how to replace the secrets. |
+
+The times are the same as on the servers of the pipeline and on the VPS of the improve agent:
+
+| What | When |
+| --- | --- |
+| Security updates install | 02:00 UK time |
+| A server restarts, if an update needs it | 03:30 UTC |
+| The morning run of the pipeline starts | 06:00 UK time |
+
+So none of these servers updates or restarts during the morning run. The servers of the relay and of the browser do not have these times yet.
+
+Two limits stay, and no code can remove them:
+- **The deploy key.** `deploy` can start any container, so its key is a root key in effect. Keep it only on your Mac and in the GitHub secret. Step 6.1 protects `main`.
+- **The egress filter.** It limits names and ports. It does not stop data that leaves through an allowed service.
+
+## Part 2. Before you start
+
+### Step 2.1. The tools
+
+**Mac.** You need `gh`, `cloudflared` and `bun`.
+```
+gh auth status
+cloudflared --version
+bun --version
+```
+Good: `gh` says that you are signed in. The other two print a version. If `gh` says you are not signed in, run `gh auth login`.
+
+**Mac.** Check that GitHub has the repository.
+```
+gh repo view govbasedev/content-agent --json name
+```
+Good: it prints `{"name":"content-agent"}`. If it prints an error, make the repository `govbasedev/content-agent` on GitHub first: private, with no README.
+
+### Step 2.2. The values that the deploy needs
+
+**Words used in this section**
+- A **wizard** is a script that asks one question at a time.
+
+The deploy needs eight secrets. They live in the GitHub Actions settings of `content-agent`. At each deploy, GitHub Actions writes them on the VPS. A wizard asks you for each one in Part 4. It saves no value in a file.
+
+| Name | What it is | Where the wizard gets it |
+| --- | --- | --- |
+| `CONTENT_HOST` | The IP address of the VPS | You type it. The OVH console shows it |
+| `CONTENT_KNOWN_HOSTS` | The host key of the VPS | It reads it from the VPS |
+| `CONTENT_SSH_KEY` | The private key of the `deploy` user | The file of Step 3.2 |
+| `CONTENT_TUNNEL_TOKEN` | The Cloudflare Tunnel token | It reads it with `cloudflared` |
+| `GOVBASE_EVENT_SECRET` | The secret that signs events | It makes it, and gives it to the Worker too |
+| `GOVBASE_R2_ACCESS_KEY_ID` | R2 key id, read only | You paste it from the Cloudflare dashboard |
+| `GOVBASE_R2_SECRET_ACCESS_KEY` | R2 secret, read only | You paste it from the Cloudflare dashboard |
+| `GOVBASE_JEV_API_KEY` | The key of Jev | You paste it from your TypeSafe account |
+
+Never paste a secret into a chat.
+
+## Part 3. Make the VPS safe
+
+### Step 3.1. Get the address and set two variables
+
+1. **Browser.** Turn on two-step login in your OVH account, if it is off.
+2. **Browser.** Open the OVH console: Bare Metal Cloud, then VPS. The VPS needs Ubuntu 24.04. If it has another system, reinstall it there. Copy its IPv4 address.
+3. **Mac.** Save the address and your own key in two variables. Replace `1.2.3.4`. Set both again in each new terminal window.
+   ```
+   export VPS=1.2.3.4
+   export KEY=~/.ssh/govbase_ed25519
+   ```
+   `KEY` is your own SSH key, the one that you use for the pipeline servers. If your key has another file name, put that name there. `ls ~/.ssh/*.pub` lists your keys. `KEY` is the name with no `.pub`.
+
+### Step 3.2. Make the deploy key
+
+GitHub uses this key to deploy. It has no passphrase.
+
+**Mac.**
+```
+mkdir -p ~/.govbase
+ssh-keygen -t ed25519 -N '' -C content-deploy -f ~/.govbase/content-actions-key
+```
+Good: two files, `content-actions-key` and `content-actions-key.pub`.
+
+### Step 3.3. Put your own key on the VPS
+
+1. **Mac.** Log in once with the password from the OVH email. If OVH asks for a new password, set one. Then type `exit`.
+   ```
+   ssh ubuntu@$VPS
+   ```
+2. **Mac.** Copy your key to the VPS. Type the password when asked.
+   ```
+   ssh-copy-id -i $KEY ubuntu@$VPS
+   ```
+   Good: `Number of key(s) added: 1`.
+3. **Mac.** Check that the key works with no password.
+   ```
+   ssh -i $KEY ubuntu@$VPS 'lsb_release -rs'
+   ```
+   Good: it prints `24.04`.
+
+### Step 3.4. Copy the setup files
+
+**Mac.**
+```
+cd ~/govbase/apps/content-agent
+scp -i $KEY deploy/prepare.sh ~/.govbase/content-actions-key.pub ubuntu@$VPS:
+```
+Good: both files are listed with a size.
+
+### Step 3.5. Run the setup once
+
+1. **Mac.** Log in as `ubuntu`. Keep this window open until Step 3.6 is done.
+   ```
+   ssh -i $KEY ubuntu@$VPS
+   ```
+2. **VPS.**
+   ```
+   sudo sh prepare.sh "$(cat content-actions-key.pub)"
+   ```
+   It takes a few minutes.
+
+   Good: the last line starts with `prepare.sh: done`.
+
+If it stops with a message, the message names the problem. Fix it, then run it again. It is safe to run twice.
+
+### Step 3.6. Check each result
+
+Use a second window. Keep the first window open. Set `VPS` and `KEY` again in the second window, as in Step 3.1.
+
+1. **Mac.** Check the logins.
+   ```
+   ssh -o IdentitiesOnly=yes -i $KEY ubuntu@$VPS 'echo admin ok'
+   ssh -o IdentitiesOnly=yes -i ~/.govbase/content-actions-key deploy@$VPS 'docker ps'
+   ssh root@$VPS
+   ssh -o PubkeyAuthentication=no ubuntu@$VPS
+   ```
+   Good:
+   - The first prints `admin ok`.
+   - The second prints a table header and no rows.
+   - The last two say `Permission denied`.
+
+   If one of the first two fails, use the first window to fix it.
+2. **Mac.** Check the times.
+   ```
+   ssh -i $KEY ubuntu@$VPS 'timedatectl show --property=Timezone --value; grep Reboot-Time /etc/apt/apt.conf.d/52govbase-upgrades; systemctl list-timers apt-daily-upgrade.timer --no-pager'
+   ```
+   Good:
+   - The first line is `UTC`.
+   - The second line has `"03:30"`.
+   - The table shows the next time under `NEXT`. In winter it is between `02:00` and `02:10 UTC`. In summer it is between `01:00` and `01:10 UTC`, which is 02:00 UK time.
+
+## Part 4. Set the secrets
+
+### Step 4.1. Make the tunnel
+
+**Mac.**
+```
+cloudflared tunnel list
+```
+If the command asks you to sign in, run `cloudflared tunnel login`.
+
+If there is no row named `govbase-content`, make the tunnel and its address:
+```
+cloudflared tunnel create govbase-content
+cloudflared tunnel route dns govbase-content content.govbase.co.uk
+```
+Good: `cloudflared tunnel list` shows a row named `govbase-content`.
+
+### Step 4.2. Run the wizard
+
+1. **Mac.** Sign in to wrangler, the Cloudflare tool. The wizard gives the event secret to the Worker with it.
+   ```
+   cd ~/govbase/apps/pipeline-workers
+   bunx wrangler whoami
+   ```
+   If it says you are not signed in, run `bunx wrangler login`.
+2. **Mac.**
+   ```
+   cd ~/govbase/apps/content-agent
+   bash deploy/set-secrets.sh
+   ```
+
+The wizard has six stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
+
+| Stage | Value | What you do |
+| --- | --- | --- |
+| 1 | The address of the VPS | Type the IP address |
+| 2 | The key of the deploy user | Nothing. It reads the file of Step 3.2 |
+| 3 | The tunnel token | Nothing. It reads it with `cloudflared` |
+| 4 | The event secret | Nothing. It makes it, for GitHub and for the Worker |
+| 5 | The R2 key | Make a token in the Cloudflare dashboard. Paste two values |
+| 6 | The Jev key | Copy the key from your TypeSafe account. Paste it |
+
+- When GitHub already holds a value, the wizard asks before it replaces it. Answer `n` to keep it.
+- A warning in yellow means that a stage set nothing. Do what it says.
+- You can stop with Ctrl-C, and run it again later.
+- The R2 stage: make the token for the bucket `govbase` (EU) only, with **Apply to specific buckets only** and **Object Read only**. Paste the two values under **S3 clients**, not **Token value**. The wizard refuses a value with the wrong length.
+- The Jev stage: the wizard opens the TypeSafe site. Open the page of your API keys there. The key that the content step of the pipeline used works too.
+
+Good: the last screen says `GitHub holds the eight secrets`. Under that line it names each value that this run sent.
+
+If it says `Not done`, it names each value that is missing, and each value that it did not replace. Fix the cause, then run the wizard again.
+
+The VPS gets a new value only at the next deploy. The first deploy is Step 5.1.
+
+## Part 5. Deploy and check
+
+### Step 5.1. Push and watch
+
+1. **Mac.**
+   ```
+   cd ~/govbase/apps/content-agent
+   git push -u origin main
+   ```
+2. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Watch the run `deploy`.
+
+   Good: all jobs are green. The last step shows `network`, `content` and `tunnel` as `running`.
+
+If the run fails, open the failed step. A line that starts with `deploy.sh:` says what is wrong. The usual cause is a secret that is not set.
+
+The deploy checks the listener itself. It sends one request with no signature, inside the container, and waits for the answer `401`. So a green run means that the agent started with its settings.
+
+### Step 5.2. Check the services
+
+Nobody has tested these files on a real VPS. Steps 5.2 to 5.7 are the first test. If a step fails, run these two commands on the VPS and send the output to Claude. The output holds no secret.
+```
+docker compose logs --tail 50 network content tunnel
+docker compose exec content tail -n 50 /data/content-agent.log
+```
+The agent writes its own lines to the file `/data/content-agent.log`. Only a problem at its start goes to `docker compose logs content`.
+
+**Mac.**
+```
+ssh -i ~/.govbase/content-actions-key deploy@$VPS
+cd /opt/govbase-content
+docker compose ps
+```
+Good: three services run. `network` says `healthy`. Stay in this window for the next steps.
+
+### Step 5.3. Check the egress filter
+
+**VPS**, as `deploy`, in `/opt/govbase-content`.
+```
+docker compose exec content cat /etc/resolv.conf
+docker compose exec content bun -e 'console.log((await fetch("https://api.typesafe.ai")).status)'
+docker compose exec content bun -e 'await fetch("https://example.com")'
+```
+Good:
+- `resolv.conf` names `127.0.0.1`.
+- The first `fetch` prints a number.
+- The second `fetch` fails.
+
+### Step 5.4. Check the logs
+
+**VPS**, as `deploy`.
+```
+docker compose exec content tail -n 5 /data/content-agent.log
+docker compose logs tunnel | grep -c "Registered tunnel connection"
+```
+Good:
+- The log shows `listener process started`, then `listener open`, then one `event refused` with the status 401. That last line is the check of the deploy.
+- The count is 1 or more.
+
+If something is wrong:
+- `docker compose logs network` shows each name that the filter refused. If the agent needs one, tell Claude.
+- If `content` is `restarting`, a setting is wrong. Each `setting problem` line in `docker compose logs content` names one setting. The `tail` command does not work while the service restarts.
+
+### Step 5.5. Check the event path
+
+1. **VPS**, as `deploy`. Send an event with no signature, inside the container.
+   ```
+   docker compose exec content bun -e 'const answer = await fetch("http://127.0.0.1:8789/events", { method: "POST", body: "{}" }); console.log(answer.status)'
+   ```
+   Good: `401`.
+2. **Mac.** Send the same through the tunnel.
+   ```
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://content.govbase.co.uk/events
+   ```
+   Good: `401`. A `502` or `530` means that the tunnel does not reach the listener. Read `docker compose logs tunnel`. Then run `docker compose up -d --force-recreate tunnel`.
+
+### Step 5.6. Check the open ports
+
+**VPS**, as `ubuntu`. Use a window with your own key.
+```
+sudo ss -tlnp
+sudo ufw status
+```
+Good: only SSH listens on a public address. `ufw` is `active` and allows only SSH.
+
+### Step 5.7. Check a restart
+
+**VPS**, as `ubuntu`.
+```
+sudo reboot
+```
+Wait two minutes. Then do Step 5.2 again.
+
+Good: three services run, and `network` says `healthy`. If not, run `systemctl status govbase-content.service` and send the output to Claude.
+
+## Part 6. Protect the branch
+
+**Words used in this section**
+- A **ruleset** is a GitHub rule for a branch.
+
+### Step 6.1. Protect `main` of `content-agent`
+
+The deploy key is a root key in effect. This rule stops a deploy of code that no one reviewed.
+
+**Browser.** Open `govbasedev/content-agent`. Go to Settings, Rules, Rulesets, New branch ruleset. The name is `protect main`. The target is `main`. Tick Restrict deletions, Block force pushes and Require a pull request before merging. Add the role Repository admin to the bypass list, so that you can still push `main` yourself.
+
+## Part 7. Later work
+
+### Look at the news values
+
+The agent has papers only after the Worker sends events. Then these two commands show what it judged.
+
+**VPS**, as `deploy`, in `/opt/govbase-content`. The count of papers in each state:
+```
+docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const record = new Database("/data/content.sqlite", { readonly: true }); console.table(record.query("SELECT state, state_reason, count(*) AS paper_count FROM papers GROUP BY state, state_reason ORDER BY paper_count DESC").all());'
+```
+The 20 papers with the highest news value, from the parts that no limit stopped:
+```
+docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const record = new Database("/data/content.sqlite", { readonly: true }); console.table(record.query("SELECT round(max(parts.news_value)) AS news_value, papers.source_slug, substr(papers.paper_title, 1, 60) AS paper_title FROM parts JOIN papers ON papers.document_id = parts.document_id WHERE parts.is_stopped = 0 GROUP BY parts.document_id ORDER BY news_value DESC LIMIT 20").all());'
+```
+
+### Stop the agent
+
+**VPS.** As `deploy`, in `/opt/govbase-content`, run `docker compose stop`. To keep it off after a restart of the VPS, run `sudo systemctl disable govbase-content.service` as `ubuntu`.
+
+### If the agent loses the network
+
+**VPS**, as `deploy`, in `/opt/govbase-content`: `docker compose up -d --force-recreate`.
+
+### If a key is wrong
+
+The log shows `paper try failed` with a reason. For R2 the reason has an error code, such as `AccessDenied`. The agent tries a paper 5 times, 60 minutes apart. After that the paper is `failed`, and only a new parse or scan brings it back. So fix a wrong key within 4 hours.
+
+1. **Mac.** Run the wizard of Step 4.2. Answer `y` only at the stage of that key: stage 5 for R2, stage 6 for Jev.
+2. **Browser.** In the Actions tab, open the newest `deploy` run on `main`. Click **Re-run all jobs**.
+
+### Roll back
+
+**VPS**, as `deploy`, in `/opt/govbase-content`. List the last three images.
+```
+docker image ls govbase-content-agent
+```
+Edit `.env`. Set `IMAGE=` to an older `govbase-content-agent:<commit id>`. Then run `docker compose up -d`.
+
+### Change one secret
+
+1. **Mac.** Run the wizard of Step 4.2. Answer `y` only for the secret that you change.
+2. **Browser.** In the Actions tab, open the newest `deploy` run on `main`. Click **Re-run all jobs**.
+
+Do step 2 at once. The VPS keeps the old value until the deploy. For the event secret this matters most: the Worker uses the new secret from the moment the wizard sets it, so the agent refuses each event until the deploy.
+
+### Replace every secret
+
+Do this if your OVH account or a backup may be exposed.
+1. **Mac.** Make a new deploy key as in Step 3.2. Answer `y` when `ssh-keygen` asks to overwrite the file. Then do Steps 3.4 and 3.5 again. The setup replaces the old key of `deploy` with the new one.
+2. **Mac.** Make a new tunnel. The wizard reads the token of the tunnel that exists. So a new token needs a new tunnel.
+   ```
+   cloudflared tunnel delete -f govbase-content
+   cloudflared tunnel create govbase-content
+   cloudflared tunnel route dns --overwrite-dns govbase-content content.govbase.co.uk
+   ```
+   Good: `cloudflared tunnel list` shows one row named `govbase-content`, with a new id. From the first command until the deploy of step 4, no event reaches the agent.
+3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key.
+4. **Browser.** Deploy at once: in the Actions tab, open the newest `deploy` run on `main`, and click **Re-run all jobs**.
+5. **Browser.** When the deploy is green, delete the old R2 token in the Cloudflare dashboard and the old Jev key in your TypeSafe account.
+
+### Change the update time or the restart time
+
+The two times are the same on four servers: the two of the pipeline, the VPS of the improve agent, and this VPS. To change one, change it in three files in one piece of work: `tools/vps/installHost.sh` of the pipeline, and `deploy/prepare.sh` of `improve-parser-sdk-agent` and of `content-agent`. Then run each setup script again on its server. For this VPS, that is Steps 3.4 to 3.6.
