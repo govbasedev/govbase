@@ -22,7 +22,7 @@ Part 3 and the deploy build all of this.
 | Password guessing | SSH takes keys only. `fail2ban` blocks an address that keeps failing. |
 | Root login | `PermitRootLogin no`. Only `deploy` and your admin user may log in. If `sshd` refuses the new settings, the script removes them, so it cannot lock you out. |
 | Open ports | `ufw`, the firewall, lets in SSH only. The compose file has no `ports:` line. |
-| Old software | Security updates install by themselves. The VPS restarts at 05:00 when an update needs it. A restart stops a run that is going on. The round starts it again. A systemd unit starts the services again after each restart. |
+| Old software | Security updates install by themselves. The VPS restarts at 05:00 when an update needs it. A restart stops a run that is going on. A check run starts again at once and loses no try. A fix run starts again with one more of its tries. A systemd unit starts the services again after each restart. |
 | Secrets on disk | Only `deploy` reads `.env`, which holds the secrets. The deploy key file belongs to root. In the container, the secret files are in memory only. Your admin user reads them only with `sudo`. |
 | A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 22, 443 and 7844 to the domains in `docker/egress/allowed.list`. IPv6 is off. If `dnsmasq` stops, it starts again. |
 | A token that ends | The Claude token ends after one year. A weekly workflow fails, and GitHub emails you, when it is more than 330 days old. |
@@ -268,6 +268,8 @@ An error that says `No such container` is fine. Paper messages now wait on the q
    Good: all jobs are green. The last step shows `network`, `improve` and `tunnel` as `running`.
 
 If the run fails, open the failed step. A line that starts with `deploy.sh:` says what is wrong. The usual cause is a secret that is not set.
+
+You can push at any time. A deploy waits while a fix run works, at most 250 minutes, so `deploy` can stay yellow for hours. A deploy stops a check run, and the agent starts it again at once, for the papers that have no result yet. To deploy at once and stop a fix run: in the Actions tab, choose `deploy`, then **Run workflow**, and tick `deploy_now`.
 
 ### Step 6.3. Check the services
 
