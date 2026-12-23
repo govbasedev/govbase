@@ -171,6 +171,13 @@ GitHub for the state of the pull request every
 has no fault, when its fix run opens no pull request, or when its pull
 request is merged or closed.
 
+The listener sends metrics to Grafana Cloud every
+`GOVBASE_METRICS_EXPORT_INTERVAL_IN_SECONDS`: the events by result, the
+time to answer an event, the runs by kind and result, and counts of
+the pool, the rounds and the faults that it reads from the record. A
+metric holds no id and no text of a paper. The README of
+`improve-parser-sdk-agent` lists each metric and each alert rule.
+
 ### The runs
 
 ```sh

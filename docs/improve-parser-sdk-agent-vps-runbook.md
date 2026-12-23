@@ -59,7 +59,7 @@ Good: `git status --short` prints nothing. The merge says `Fast-forward`. The la
 
 ### Step 2.3. The values that the deploy needs
 
-The deploy needs ten secrets and one variable. They live in the GitHub Actions settings of `improve-parser-sdk-agent`. A wizard asks you for each one in Part 4. A wizard is a script that asks one question at a time. It saves no value in a file.
+The deploy needs eleven secrets and one variable. They live in the GitHub Actions settings of `improve-parser-sdk-agent`. A wizard asks you for each one in Part 4. A wizard is a script that asks one question at a time. It saves no value in a file.
 
 | Name | What it is | Where the wizard gets it |
 | --- | --- | --- |
@@ -72,6 +72,7 @@ The deploy needs ten secrets and one variable. They live in the GitHub Actions s
 | `GOVBASE_R2_ACCESS_KEY_ID` | R2 key id, read only | You paste it from the Cloudflare dashboard |
 | `GOVBASE_R2_SECRET_ACCESS_KEY` | R2 secret, read only | You paste it from the Cloudflare dashboard |
 | `GOVBASE_GITHUB_TOKEN` | GitHub token for `parser-sdk` | You paste it from GitHub |
+| `GOVBASE_GRAFANA_API_TOKEN` | Lets the agent send its metrics to Grafana Cloud | You paste it from Grafana Cloud |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Lets a run use your Claude plan | You paste it from `claude setup-token` |
 | `CLAUDE_TOKEN_MADE_ON` | A variable. The day you made the Claude token | It uses today |
 
@@ -200,14 +201,14 @@ cloudflared tunnel route dns govbase-improve improve.govbase.co.uk
    bash deploy/set-secrets.sh
    ```
 
-The wizard has eight stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
+The wizard has nine stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
 
 - When GitHub already holds a value, the wizard asks before it replaces it. Answer `n` to keep it.
 - A warning in yellow means that a stage set nothing. Do what it says.
 - You can stop with Ctrl-C, and run it again later.
 - The Claude stage needs a second terminal window for `claude setup-token`.
 
-Good: the last screen says `GitHub holds the ten secrets and the variable`. If it says `Not done`, it names each missing value. Fix the cause, then run the wizard again.
+Good: the last screen says `GitHub holds the eleven secrets and the variable`. If it says `Not done`, it names each missing value. Fix the cause, then run the wizard again.
 
 ### Step 4.4. Delete the old secrets file
 
@@ -386,6 +387,22 @@ docker volume rm govbase-improve && docker image rm govbase-mcp-internal
 docker image ls govbase-improve-parser-sdk-agent
 ```
 Edit `.env`. Set `IMAGE=` to an older `govbase-improve-parser-sdk-agent:<commit id>`. Then run `docker compose up -d`.
+
+### See the agent in Grafana
+
+The agent sends metrics to Grafana Cloud each minute. A metric is a number about the agent, such as the count of events.
+
+1. **Browser.** Open Grafana, then **Dashboards**, then **New**, then **Import**. Upload `apps/improve-parser-sdk-agent/grafana/dashboards/improve-agent.json`. Choose the folder **Govbase**.
+2. Import the alert rules of `apps/improve-parser-sdk-agent/grafana/alerts.yaml` the same way as the alert rules of the pipeline. Give them the contact point `Govbase email`.
+
+Good: the dashboard **Govbase improve agent** shows the memory of the listener within two minutes of a deploy.
+
+If it stays empty: **VPS**, as `deploy`, in `/opt/govbase-improve`:
+```
+docker compose exec improve grep "metrics" /data/improve-parser-sdk-agent.log | tail -3
+```
+- `status 401` means that the Grafana token is wrong. Run the wizard again for that token.
+- `time limit` or another reason means that the egress filter may refuse the address. Run `docker compose logs network | tail`.
 
 ### Change one secret
 
