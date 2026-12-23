@@ -128,8 +128,8 @@ missing or wrong. Each value is a first guess, because no measure has
 run on real data. To change a value, change it in the pipeline config,
 and save a new list on the data branch.
 
-**The benchmark list.** `PIPELINE_ENV=development bun run
-store:read-paper-sample -- <out file>` in `pipeline` writes it.
+**The benchmark list.** `bun run store:read-paper-sample -- <out file>`
+in `pipeline` writes it.
 
 1. It takes each paper with a finished parse and no scanned page,
    because a replay runs no OCR.
@@ -328,8 +328,8 @@ finished sheets and gives two numbers, before and after:
   random papers is the estimate for the stored papers. The planned
   `embed` step embeds a paper again when its text changes, so this is
   also a cost.
-- **After a release.** `PIPELINE_ENV=development bun run
-  store:read-release-reach` in `pipeline` counts the stored documents
+- **After a release.** `bun run store:read-release-reach` in
+  `pipeline` counts the stored documents
   by the SDK version of their text. A document is parsed once. So a
   release reaches an old document only after
   `store:remove-document-rows`.

@@ -302,8 +302,7 @@ now.
 improve agent. Two later steps are not in it:
 
 1. When Linear has verdicts, which needs `improve.review.mode: person`:
-   - In `apps/pipeline`: `PIPELINE_ENV=development bun run
-     store:read-review-labels -- <file>`.
+   - In `apps/pipeline`: `bun run store:read-review-labels -- <file>`.
    - In `apps/parser-sdk`: `bun run improve:data:save
      linear-labels.json <file>`, then push the data branch.
 2. For a seeded test: make a seed case with `bun run improve:seed:build
