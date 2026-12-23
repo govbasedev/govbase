@@ -12,7 +12,7 @@ Words to know:
 - The **leader** is the server that starts every task. It has the timer, the scripts and the secrets.
 - The **worker** is the server that only runs the tasks that the leader gives it.
 - A **secret** is a password that a program needs.
-- The **run guard** stops two runs of one step at the same time. It is a small bucket in Cloudflare R2.
+- The **run guard** stops two runs of one step at the same time. It is one column in the table `runs` of the database.
 - A **heartbeat** is a web address that the leader calls after a good night. No call means an alert.
 
 ## Part 1. What makes the servers safe
@@ -50,24 +50,35 @@ The code for the servers is on `main` on your Mac. Nothing deploys until Step 6.
 
 After this step, your folder has no `cloud:` commands any more. So finish each Cloud Run job first.
 
-**Mac.**
+1. **Mac.**
+   ```
+   cd ~/govbase/apps/pipeline
+   git status --short
+   git switch main
+   grep "guard: database" config/config.yaml
+   ```
+   Good: `git status --short` prints nothing. The last line prints `guard: database`.
+2. **Mac.** Open your local config file in your editor. The old guard was a bucket, and the pipeline refuses its settings now.
+   - In the part `secrets`, delete the part `bucket` with its two keys. Keep the part `r2`.
+   - If there is a top-level part `bucket`, delete it.
+   - If there is a top-level part `run`, delete the line `guardWaitInSeconds`, and change `guard: bucket` to `guard: database`.
+
+### Step 2.3. Add the column of the run guard
+
+The guard needs one new column in the table `runs`. It says when a run was last seen at work. The change is small: no row is written again, and older code still works.
+
+**Mac.** `wrangler` is the Cloudflare tool. If it asks you to go on, answer `y`.
 ```
-cd ~/govbase/apps/pipeline
-git status --short
-git switch main
-ls tools/vps/setSecrets.sh
+cd ~/govbase/apps/pipeline-workers
+bunx wrangler whoami
+bunx wrangler d1 execute govbase --remote --command "ALTER TABLE runs ADD COLUMN seen_at_unix_ms INTEGER"
+bunx wrangler d1 execute govbase --remote --command "PRAGMA table_info(runs)"
 ```
-Good: `git status --short` prints nothing. The last line prints the file name.
+Good: the last table has five rows, and the last row is `seen_at_unix_ms`.
 
-### Step 2.3. Make the bucket of the run guard
+If `whoami` says you are not signed in, run `bunx wrangler login`. If the `ALTER` line says `duplicate column name`, the column is there already.
 
-The old guard was a bucket at Google. The new one is at Cloudflare.
-
-**Browser.** Open the Cloudflare dashboard, then R2.
-1. Click Create bucket. The name is `govbase-pipeline-guard`. For the location, choose Specify jurisdiction, then European Union.
-2. Open the bucket, then Settings, then Object lifecycle rules. Add a rule: delete objects with the prefix `guard/v1/` after 7 days.
-
-Good: the bucket list shows `govbase-pipeline-guard`, marked EU.
+Without this column every step stops, with a line that says `the run guard failed`.
 
 ### Step 2.4. The values that the deploy needs
 
@@ -193,17 +204,11 @@ Good:
 
 If one of the first three fails, use the open windows to fix it.
 
-Run this block one time only. `fail2ban` blocks an address after some failed logins. If a server stops to answer, that is the block. It ends by itself after about 10 minutes.
+Run this block one time only. `fail2ban` blocks an address after some failed logins. If a server stops answering, that is the block. It ends by itself after about 10 minutes.
 
 ## Part 4. Set the secrets
 
-### Step 4.1. Get your local config file ready
-
-Your Mac uses the same run guard as the servers. So your local config file needs the new R2 key too. The Cloudflare page shows the key one time only.
-
-**Mac.** Open your local config file in your editor. If it has a top-level part `bucket`, delete that part: it names the old guard. Keep the file open for Step 4.2.
-
-### Step 4.2. Run the wizard
+### Step 4.1. Run the wizard
 
 **Mac.**
 ```
@@ -216,7 +221,7 @@ The wizard has seven stages. Each stage says what the value is and where to find
 - When GitHub already holds a value, the wizard asks before it replaces it. Answer `n` to keep it.
 - A line that starts with `!` means that something is not set. Do what it says.
 - You can stop with Ctrl-C, and run it again later.
-- **Stage 5, the R2 key:** when the page shows the two values, paste them in the wizard. Paste them in your local config file too, as `accessKeyId` and `secretAccessKey` of `secrets.bucket`.
+- **Stage 5, the R2 key:** the servers get a key of their own. Your Mac keeps the key that it has.
 
 Good: the last line says `GitHub holds the eleven secrets`. The heartbeat is the twelfth, and it may be missing.
 
@@ -293,6 +298,7 @@ Good: the last line of the run is `Every step ran: list read parse ocr`.
 If something is wrong:
 - `run skipped` means that another run holds the step, or that one was killed in the last 10 minutes. Wait 10 minutes, and start again.
 - `The host ... cannot be reached` means that the leader does not reach the worker. Do Step 6.3 again.
+- `the run guard failed` with `seen_at_unix_ms` in the same line means that the column is missing. Do Step 2.3.
 - `The database cannot be used` or a bucket with no keys means that a secret is wrong. See **Change one secret** in Part 7.
 
 ### Step 6.5. Check Grafana
@@ -360,10 +366,10 @@ cd /opt/govbase/pipeline/tools/vps
 | The chain for a period | `bash runPeriod.sh 2025-12-01 2025-12-31` |
 | One step | `bash runStep.sh parse` |
 
-Press Ctrl-C to stop a run. It removes the containers of the run on both servers.
+Press Ctrl-C to stop a run. It removes the containers of the run on both servers. Wait 10 minutes before you start the same step again. Before that, the run guard still sees the old run, and the new one says `run skipped`.
 
 Two times of the day matter for a long run:
-- **01:30 UTC:** a server can restart for an update. That stops the run. Start it again, and it does only the work that is left.
+- **01:30 UTC:** a server can restart for an update. That stops the run. Wait 10 minutes, then start it again. It does only the work that is left.
 - **02:00 UTC:** the nightly run starts, and it fails while your run holds a step. So turn the nightly run off first, as the next part says.
 
 ### Stop the nightly run
@@ -378,7 +384,7 @@ To turn it on again, use the command of Step 6.6. When a 02:00 passed while it w
 
 ### Change one secret
 
-1. **Mac.** Run the wizard of Step 4.2. Answer `y` only for the secret that you change, and paste the new value. The wizard copies from Google only when GitHub holds no value.
+1. **Mac.** Run the wizard of Step 4.1. Answer `y` only for the secret that you change, and paste the new value. The wizard copies from Google only when GitHub holds no value.
 2. **Browser.** In the Actions tab, choose `check`, then **Run workflow**, with the branch `main`. The next task uses the new value.
 
 ### Work without the worker
