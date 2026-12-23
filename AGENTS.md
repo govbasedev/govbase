@@ -86,6 +86,13 @@ working folder or above it. `make check-agents` fails if one appears.
     working, and ask if they are okay to continue. Wait for a yes.
     When stored data has the old shape, let the owner decide what to
     do with it.
+13. As an agent, when the user has said yes to a commit or a merge,
+    do it yourself. When you cannot, such as when the sandbox does not
+    let you write to a repository, give the user the commands to copy
+    and paste, as a last resort. Try the commit first. Put all the
+    commands in one block that runs from one folder. Name the exact
+    files, the full commit message and the branch, and leave out every
+    change that is not yours. Say why you could not do it.
 
 ## Commit messages
 
