@@ -5,7 +5,9 @@ to start from it and then change it step by step. The first part is
 written in `apps/content-agent`: the listener, the record, the judge,
 the Docker image, the deploy and the wizard that sets the secrets. It
 is not deployed: `docs/content-agent-vps-runbook.md` has the steps of
-the owner. The Worker does not send the event yet.
+the owner. The change of the Worker that sends the event is written in
+`apps/pipeline-workers`. It is not deployed: Part 6 of the same
+runbook has those steps.
 
 This is the design of `content-agent`, a new app of Govbase. It runs
 all the time on its own VPS. It takes each new paper, asks Jev about
@@ -122,7 +124,20 @@ complete:
   file. The agent counts the words itself.
 - A message for two servers is acknowledged when both took the event.
   When one did not, the message tries again, and the other server
-  answers 409.
+  answers 409. The Worker sends each of the two events also when the
+  other server did not take its event, so a stop of one agent does not
+  stop the other. The Worker keeps nothing, so a server that refused
+  its event with 400 or 413 gets it again on each of those tries.
+- The Worker reads the address and the secret of each agent only
+  where it sends that event. So a missing or bad secret of one agent
+  does not stop the event of the other.
+- The OCR step writes `scans/<id>.md` first and saves the row of the
+  scan later. So a scan message can come before the row. The Worker
+  then waits as it waits for the row of a parse: it tries again each
+  300 seconds, and stops on try 6 with a log line.
+- A paper with no scanned page gets the content event by the rules of
+  the improve event. So a paper with fewer than 150 words, with a
+  missing file, or with no row of its parse run gets neither event.
 
 The agent answers as the improve agent does: 413, 401, 409, 400 and
 202. The 202 answer gives `outcome`: `pooled` or `skipped`.
@@ -393,11 +408,23 @@ The rows of `runs` with the step `content` stay as they are.
 - The queue has the name `govbase-improve`, and now serves two agents.
 - A message is lost when a server is down for about 25 hours, as for
   the improve agent.
-- What the Worker does when the row of a scan is not saved yet.
+- A stop of one agent gives the other agent one request for each
+  waiting paper each 15 minutes, which it answers with 409.
+- A paper that was parsed before the Worker sends the content event
+  gets no event. A new parse of a paper with no scanned page sends
+  one, and a new scan of a paper with scanned pages sends one.
+- A new parse of a paper with scanned pages sends no content event by
+  itself, by the table of **The events**. The pipeline scans such a
+  paper again only when the SDK version of the new parse is another
+  one. So after a new parse by the same SDK version, the agent does
+  not hear of the paper again. The Worker could send the content event
+  with the parsed text when a current scan exists. That changes the
+  table, so it waits for the owner.
 - A failed paper is not tried again. A failure of Jev or R2, or a
   wrong key, that lasts about 4 hours fails every paper that waits:
   the deploy sets 5 tries with 60 minutes between them. Only a new
-  parse or a new scan brings such a paper back. Nothing checks the
+  event of the paper brings it back. The two points before this one
+  say when the Worker sends one. Nothing checks the
   two keys at a deploy, so the first failed try is the first sign of
   a wrong key.
 - The content step of the pipeline stops at 5,000 requests to Jev in

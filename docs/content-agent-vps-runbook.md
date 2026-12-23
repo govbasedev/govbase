@@ -7,7 +7,7 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 - **VPS:** a terminal on the VPS, after you log in with SSH.
 - **Browser:** a web page.
 
-**What the agent does today.** It listens for events, and asks Jev about each paper. It writes no article. The Worker `pipeline-workers` does not send the event yet, so the agent takes no event after this guide. That change comes next.
+**What the agent does today.** It listens for events, and asks Jev about each paper. It writes no article. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
 
 ## Part 1. What makes the VPS safe
 
@@ -28,7 +28,7 @@ Part 3 and the deploy build all of this.
 | Secrets on disk | Only `deploy` reads `.env`, which holds the secrets. Your admin user reads it only with `sudo`. |
 | A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 443 and 7844 to the domains in `docker/egress/allowed.list`: Jev, R2 and the tunnel. IPv6 is off. The agent runs as the user `bun`, with no right of root. |
 | A request to a council | No address of a council is in the list, so the agent cannot request one. |
-| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 7 says how to replace the secrets. |
+| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 8 says how to replace the secrets. |
 
 The times are the same on every Govbase server:
 
@@ -322,18 +322,76 @@ Wait two minutes. Then do Step 5.2 again.
 
 Good: three services run, and `network` says `healthy`. If not, run `systemctl status govbase-content.service` and send the output to Claude.
 
-## Part 6. Protect the branch
+## Part 6. Turn on the events
+
+**Words used in this section**
+- The **Worker** is the app `pipeline-workers`, which runs at Cloudflare. It sends one event to the agent for each paper whose text is complete.
+- A **notification rule** tells R2, the file store, to put a message on a queue each time a file is made in one folder.
+- A **scan** is the words that the OCR step of the pipeline reads from the pages of a paper that are pictures.
+
+Do this part only after Part 5 is good. Before that, the Worker has no server to send to, and each paper message tries again for about 25 hours and is then lost.
+
+Do it when no run of the pipeline is going, so the first events come from a run that you watch.
+
+### Step 6.1. Check that the Worker has the secret
+
+**Mac.**
+```
+cd ~/govbase/apps/pipeline-workers
+bunx wrangler secret list
+```
+Good: the list has `CONTENT_EVENT_SECRET`. The wizard of Step 4.2 put it there. If it is missing, run the wizard again and answer `y` for the event secret. Then deploy the agent again, as in "Change one secret" in Part 8.
+
+### Step 6.2. Add the notification rule for scans
+
+**Mac.**
+```
+cd ~/govbase/apps/pipeline-workers
+bunx wrangler r2 bucket notification create govbase --event-type object-create --queue govbase-improve --prefix scans/ --suffix .md --jurisdiction eu
+bunx wrangler r2 bucket notification list govbase --jurisdiction eu
+```
+Good: the list shows two rules for the queue `govbase-improve`: one with the prefix `documents/` and one with the prefix `scans/`.
+
+The Worker that runs today does nothing with a scan message, so this step is safe before the next one.
+
+### Step 6.3. Deploy the Worker
+
+**Mac.**
+```
+cd ~/govbase/apps/pipeline-workers
+git push
+```
+**Browser.** Open `https://github.com/govbasedev/pipeline-workers/actions` and watch the run `deploy`.
+
+Good: the run is green.
+
+### Step 6.4. Check the first events
+
+The Worker sends an event only for a paper that the pipeline parses or scans after Step 6.3. So wait for the next run of the pipeline, or start one.
+
+1. **Browser.** Open the Cloudflare dashboard: Workers & Pages, then `govbase-pipeline-workers`, then Logs.
+
+   Good: lines that start with `Content event sent`. A line `Content event waits` with `answered 401` means that the Worker and the agent hold different secrets: do "Change one secret" in Part 8 for the event secret. A line `Content not ready` means that the Worker has no secret: do Step 6.1.
+2. **VPS**, as `deploy`, in `/opt/govbase-content`. Count the papers that the agent holds.
+   ```
+   docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const record = new Database("/data/content.sqlite", { readonly: true }); console.table(record.query("SELECT state, count(*) AS paper_count FROM papers GROUP BY state").all());'
+   ```
+   Good: the table has one row or more. A paper of a meeting that is more than 30 days old is not in the table, because the agent skips it.
+
+To stop the events again, ask Claude to take the Worker change back in `pipeline-workers`, and push that commit. The agent keeps what it has.
+
+## Part 7. Protect the branch
 
 **Words used in this section**
 - A **ruleset** is a GitHub rule for a branch.
 
-### Step 6.1. Protect `main` of `content-agent`
+### Step 7.1. Protect `main` of `content-agent`
 
 The deploy key is a root key in effect. This rule stops a deploy of code that no one reviewed.
 
 **Browser.** Open `govbasedev/content-agent`. Go to Settings, Rules, Rulesets, New branch ruleset. The name is `protect main`. The target is `main`. Tick Restrict deletions, Block force pushes and Require a pull request before merging. Add the role Repository admin to the bypass list, so that you can still push `main` yourself.
 
-## Part 7. Later work
+## Part 8. Later work
 
 ### Look at the news values
 

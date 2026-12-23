@@ -50,21 +50,21 @@ All commands run on the Mac.
 
 ## Soon after
 
-Three servers still have their old update time and restart time. Do these after the first morning run, not during a run.
+The owner did the first four boxes on 23 December 2026, before the first morning run. So every Govbase server now has the two times: updates at 02:00 UK time, and a restart at 03:30 UTC.
 
-- [ ] **The relay server.** Push `main` of `apps/relay`. The deploy sets the two times.
+- [x] **The relay server.** Push `main` of `apps/relay`. The deploy sets the two times.
   ```
   cd ~/govbase/apps/relay && git push
   ```
   Good: the `deploy` run on GitHub is green, and step 5 of its log says `updates install at 02:00:00 Europe/London`.
 
-- [ ] **The browser server.** Run the script from the Mac. If your key for this server has another name, change the name.
+- [x] **The browser server.** Run the script from the Mac. If your key for this server has another name, change the name.
   ```
   cd ~/govbase/apps/browser && ssh -i ~/.ssh/id_ed25519_vm6 root@78.129.208.173 bash -s < set-server-times.sh
   ```
   Good: the last line says `Updates install at 02:00:00 Europe/London. The VPS restarts at 03:30 UTC when an update needs it.`
 
-- [ ] **Check one restart of the relay server and of the browser server.** These two servers never restarted by themselves before. Do this when no run is going, and one server at a time. If your key has another name, change the name.
+- [x] **Check one restart of the relay server and of the browser server.** These two servers never restarted by themselves before. Do this when no run is going, and one server at a time. If your key has another name, change the name.
   ```
   ssh -i ~/.ssh/id_ed25519_vm6 root@195.58.134.177 reboot
   ```
@@ -82,9 +82,7 @@ Three servers still have their old update time and restart time. Do these after 
   ```
   Good: the reply has `"ok":true`. If a server does not come back, send the reply to Claude before the next morning run.
 
-- [ ] **The server of the improve agent.** Run its setup again. The steps are in `docs/improve-parser-sdk-agent-vps-runbook.md`, Part 7, under "Set the update time and the restart time again".
-
-Until these boxes are ticked, the sentence "every Govbase server has these two times" in the other documents is true for the setup files only, not for these three servers.
+- [x] **The server of the improve agent.** Run its setup again. The steps are in `docs/improve-parser-sdk-agent-vps-runbook.md`, Part 7, under "Set the update time and the restart time again".
 
 - [ ] Make a heartbeat in UptimeRobot, then run `bash tools/vps/setSecrets.sh` in `apps/pipeline`, and run the deploy again. Until then, no heartbeat warns you when a run fails.
 
