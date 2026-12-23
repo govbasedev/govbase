@@ -22,7 +22,7 @@ Part 3 and the deploy build all of this.
 | Password guessing | SSH takes keys only. `fail2ban` blocks an address that keeps failing. |
 | Root login | `PermitRootLogin no`. Only `deploy` and your admin user may log in. If `sshd` refuses the new settings, the script removes them, so it cannot lock you out. |
 | Open ports | `ufw`, the firewall, lets in SSH only. The compose file has no `ports:` line. |
-| Old software | Security updates install by themselves at 02:00 UK time. The VPS restarts at 03:30 UTC when an update needs it. The servers of the pipeline and the VPS of the content agent have the same two times, so none of them updates or restarts during the morning run of the pipeline at 06:00 UK time. A restart stops a run that is going on. A check run starts again at once and loses no try. A fix run starts again with one more of its tries. A systemd unit starts the services again after each restart. |
+| Old software | Security updates install by themselves at 02:00 UK time. The VPS restarts at 03:30 UTC when an update needs it. Every Govbase server has these two times, so no server updates or restarts during the morning run of the pipeline at 06:00 UK time. A restart stops a run that is going on. A check run starts again at once and loses no try. A fix run starts again with one more of its tries. A systemd unit starts the services again after each restart. |
 | Secrets on disk | Only `deploy` reads `.env`, which holds the secrets. The deploy key file belongs to root. In the container, the secret files are in memory only. Your admin user reads them only with `sudo`. |
 | A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 22, 443 and 7844 to the domains in `docker/egress/allowed.list`. IPv6 is off. If `dnsmasq` stops, it starts again. |
 | A token that ends | The Claude token ends after one year. A weekly workflow fails, and GitHub emails you, when it is more than 330 days old. |
@@ -436,7 +436,7 @@ Do this if your OVH account or a backup may be exposed.
 
 ### Set the update time and the restart time again
 
-The two times are the same as on the servers of the pipeline and on the VPS of the content agent: updates at 02:00 UK time, and a restart at 03:30 UTC. `deploy/prepare.sh` sets them. A VPS that was set up before 24 December 2026 still has the old times: updates from 06:00 UTC, and a restart at 05:00. To give it the new times, run the setup again. It stops no run and no service.
+The two times are the same on every Govbase server: updates at 02:00 UK time, and a restart at 03:30 UTC. `deploy/prepare.sh` sets them. A VPS that was set up before 24 December 2026 still has the old times: updates from 06:00 UTC, and a restart at 05:00. To give it the new times, run the setup again. It stops no run and no service.
 
 1. Do Step 3.4 and Step 3.5 again. They copy the new `prepare.sh` and run it.
 2. **Mac.** Check the times. Replace `<your key>` with the file name of your own key.
@@ -448,7 +448,7 @@ The two times are the same as on the servers of the pipeline and on the VPS of t
    - The second line has `"03:30"`.
    - The table shows the next time under `NEXT`. In winter it is between `02:00` and `02:10 UTC`. In summer it is between `01:00` and `01:10 UTC`, which is 02:00 UK time.
 
-To change a time, change it in three files in one piece of work: `tools/vps/installHost.sh` of the pipeline, and `deploy/prepare.sh` of `improve-parser-sdk-agent` and of `content-agent`. Then run each setup script again on its server.
+To change a time, change it in the setup file of every app in one piece of work. The workspace `AGENTS.md` lists the files. Then set up each server again.
 
 ### Make a new Claude token
 

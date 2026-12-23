@@ -372,7 +372,7 @@ cd /opt/govbase/pipeline/tools/vps
 Press Ctrl-C to stop a run. It removes the containers of the run on both servers. Wait 10 minutes before you start the same step again. Before that, the run guard still sees the old run, and the new one says `run skipped`.
 
 Two times of the day matter for a long run:
-- **02:00 UK time to 03:30 UTC:** updates install, and then a server can restart. A restart of the leader stops the run. Wait 10 minutes, then start it again. It does only the work that is left. After a restart of the worker, the leader starts the stopped tasks again by itself.
+- **02:00 UK time to 03:30 UTC:** updates install, and then a server can restart. A restart of the leader stops the run. Wait 10 minutes, then start it again. It does only the work that is left. After a restart of the worker, the leader starts the stopped tasks again by itself. The relay server and the browser server have the same two times. A restart takes the relay away for about one minute and the browser for about two minutes, so requests of `list` and `read` fail in that time. A later run does the work that failed.
 - **06:00 UK time:** the morning run starts, and it fails while your run holds a step. So turn the morning run off first, as the next part says.
 
 ### Stop the morning run

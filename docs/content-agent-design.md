@@ -328,11 +328,9 @@ agent: the network container, the app, and `cloudflared`.
 - A push to `main` builds the image and deploys it, as for the improve
   agent.
 - The VPS installs its security updates at 02:00 UK time, and restarts
-  at 03:30 UTC when an update needs it. The servers of the pipeline
-  and the VPS of the improve agent have the same two times. So none
-  of them updates or restarts during the morning run of the pipeline
-  at 06:00 UK time. The servers of the relay and of the browser do
-  not have these times yet.
+  at 03:30 UTC when an update needs it. Every Govbase server has
+  these two times, so no server updates or restarts during the
+  morning run of the pipeline at 06:00 UK time.
 
 Built today: the list of the network container holds Jev, R2 and the
 tunnel only. The tunnel sends every path to the listener, and the

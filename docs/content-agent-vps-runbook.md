@@ -30,7 +30,7 @@ Part 3 and the deploy build all of this.
 | A request to a council | No address of a council is in the list, so the agent cannot request one. |
 | A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 7 says how to replace the secrets. |
 
-The times are the same as on the servers of the pipeline and on the VPS of the improve agent:
+The times are the same on every Govbase server:
 
 | What | When |
 | --- | --- |
@@ -38,7 +38,7 @@ The times are the same as on the servers of the pipeline and on the VPS of the i
 | A server restarts, if an update needs it | 03:30 UTC |
 | The morning run of the pipeline starts | 06:00 UK time |
 
-So none of these servers updates or restarts during the morning run. The servers of the relay and of the browser do not have these times yet.
+So no server updates or restarts during the morning run.
 
 Two limits stay, and no code can remove them:
 - **The deploy key.** `deploy` can start any container, so its key is a root key in effect. Keep it only on your Mac and in the GitHub secret. Step 6.1 protects `main`.
@@ -395,4 +395,4 @@ Do this if your OVH account or a backup may be exposed.
 
 ### Change the update time or the restart time
 
-The two times are the same on four servers: the two of the pipeline, the VPS of the improve agent, and this VPS. To change one, change it in three files in one piece of work: `tools/vps/installHost.sh` of the pipeline, and `deploy/prepare.sh` of `improve-parser-sdk-agent` and of `content-agent`. Then run each setup script again on its server. For this VPS, that is Steps 3.4 to 3.6.
+The two times are the same on every Govbase server. To change one, change it in the setup file of every app in one piece of work. The workspace `AGENTS.md` lists the files. Then set up each server again. For this VPS, that is Steps 3.4 to 3.6.
