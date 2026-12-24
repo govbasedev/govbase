@@ -7,7 +7,7 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 - **VPS:** a terminal on the VPS, after you log in with SSH.
 - **Browser:** a web page.
 
-**What the agent does today.** It listens for events, and asks Jev about each paper. It writes no article. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part. The owner did Parts 2 to 6 on 24 December 2026.
+**What the agent does today.** It listens for events, and asks Jev about each paper. It writes no article. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part. The owner did Parts 2 to 6 on 24 December 2026. Part 8, the metrics, came after that day and is still to do.
 
 ## Part 1. What makes the VPS safe
 
@@ -26,9 +26,9 @@ Part 3 and the deploy build all of this.
 | Open ports | `ufw`, the firewall, lets in SSH only. The compose file has no `ports:` line. |
 | Old software | Security updates install by themselves at 02:00 UK time. The VPS restarts at 03:30 UTC when an update needs it. A systemd unit starts the services again after each restart. |
 | Secrets on disk | Only `deploy` reads `.env`, which holds the secrets. Your admin user reads it only with `sudo`. |
-| A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 443 and 7844 to the domains in `docker/egress/allowed.list`: Jev, R2 and the tunnel. IPv6 is off. The agent runs as the user `bun`, with no right of root. |
+| A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 443 and 7844 to the domains in `docker/egress/allowed.list`: Jev, R2, the tunnel and the metrics address of Grafana Cloud. IPv6 is off. The agent runs as the user `bun`, with no right of root. |
 | A request to a council | No address of a council is in the list, so the agent cannot request one. |
-| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 8 says how to replace the secrets. |
+| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 9 says how to replace the secrets. |
 
 The times are the same on every Govbase server:
 
@@ -67,7 +67,7 @@ Good: it prints `{"name":"content-agent"}`. If it prints an error, make the repo
 **Words used in this section**
 - A **wizard** is a script that asks one question at a time.
 
-The deploy needs eight secrets. They live in the GitHub Actions settings of `content-agent`. At each deploy, GitHub Actions writes them on the VPS. A wizard asks you for each one in Part 4. It saves no value in a file.
+The deploy needs nine secrets. They live in the GitHub Actions settings of `content-agent`. At each deploy, GitHub Actions writes them on the VPS. A wizard asks you for each one in Part 4. It saves no value in a file.
 
 | Name | What it is | Where the wizard gets it |
 | --- | --- | --- |
@@ -79,6 +79,7 @@ The deploy needs eight secrets. They live in the GitHub Actions settings of `con
 | `GOVBASE_R2_ACCESS_KEY_ID` | R2 key id, read only | You paste it from the Cloudflare dashboard |
 | `GOVBASE_R2_SECRET_ACCESS_KEY` | R2 secret, read only | You paste it from the Cloudflare dashboard |
 | `GOVBASE_JEV_API_KEY` | The key of Jev | You paste it from your TypeSafe account |
+| `GOVBASE_GRAFANA_API_TOKEN` | The token that sends the metrics | You paste it from Grafana Cloud |
 
 Never paste a secret into a chat.
 
@@ -210,7 +211,7 @@ Good: the line ends with `tunnelID=` and the id of `govbase-content`. If it show
    bash deploy/set-secrets.sh
    ```
 
-The wizard has six stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
+The wizard has seven stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
 
 | Stage | Value | What you do |
 | --- | --- | --- |
@@ -220,14 +221,16 @@ The wizard has six stages. Each stage shows one value, where to find it, and wha
 | 4 | The event secret | Nothing. It makes it, for GitHub and for the Worker |
 | 5 | The R2 key | Make a token in the Cloudflare dashboard. Paste two values |
 | 6 | The Jev key | Copy the key from your TypeSafe account. Paste it |
+| 7 | The Grafana token | Make an access policy token in Grafana Cloud. Paste it |
 
 - When GitHub already holds a value, the wizard asks before it replaces it. Answer `n` to keep it.
 - A warning in yellow means that a stage set nothing. Do what it says.
 - You can stop with Ctrl-C, and run it again later.
 - The R2 stage: make the token for the bucket `govbase` (EU) only, with **Apply to specific buckets only** and **Object Read only**. Paste the two values under **S3 clients**, not **Token value**. The wizard refuses a value with the wrong length.
 - The Jev stage: the wizard opens the TypeSafe site. Open the page of your API keys there. The key that the content step of the pipeline used works too.
+- The Grafana stage: make an access policy named `govbase-content-agent`, for the stack that the pipeline uses, with the scope **Write** for metrics and nothing more. Then add a token to it. The token starts with `glc_`.
 
-Good: the last screen says `GitHub holds the eight secrets`. Under that line it names each value that this run sent.
+Good: the last screen says `GitHub holds the nine secrets`. Under that line it names each value that this run sent.
 
 If it says `Not done`, it names each value that is missing, and each value that it did not replace. Fix the cause, then run the wizard again.
 
@@ -345,7 +348,7 @@ Do it when no run of the pipeline is going, so the first events come from a run 
 cd ~/govbase/apps/pipeline-workers
 bunx wrangler secret list
 ```
-Good: the list has `CONTENT_EVENT_SECRET`. The wizard of Step 4.2 put it there. If it is missing, run the wizard again and answer `y` for the event secret. Then deploy the agent again, as in "Change one secret" in Part 8.
+Good: the list has `CONTENT_EVENT_SECRET`. The wizard of Step 4.2 put it there. If it is missing, run the wizard again and answer `y` for the event secret. Then deploy the agent again, as in "Change one secret" in Part 9.
 
 ### Step 6.2. Add the notification rule for scans
 
@@ -376,7 +379,7 @@ The Worker sends an event only for a paper that the pipeline parses or scans aft
 
 1. **Browser.** Open the Cloudflare dashboard: Workers & Pages, then `govbase-pipeline-workers`, then Logs.
 
-   Good: lines that start with `Content event sent`. A line `Content event waits` with `answered 401` means that the Worker and the agent hold different secrets: do "Change one secret" in Part 8 for the event secret. A line `Content not ready` means that the Worker has no secret: do Step 6.1.
+   Good: lines that start with `Content event sent`. A line `Content event waits` with `answered 401` means that the Worker and the agent hold different secrets: do "Change one secret" in Part 9 for the event secret. A line `Content not ready` means that the Worker has no secret: do Step 6.1.
 2. **VPS**, as `deploy`, in `/opt/govbase-content`. Count the papers that the agent holds.
    ```
    docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const record = new Database("/data/content.sqlite", { readonly: true }); console.table(record.query("SELECT state, count(*) AS paper_count FROM papers GROUP BY state").all());'
@@ -396,7 +399,86 @@ The deploy key is a root key in effect. This rule stops a deploy of code that no
 
 **Browser.** Open `govbasedev/content-agent`. Go to Settings, Rules, Rulesets, New branch ruleset. The name is `protect main`. The target is `main`. Tick Restrict deletions, Block force pushes and Require a pull request before merging. Add the role Repository admin to the bypass list, so that you can still push `main` yourself.
 
-## Part 8. Later work
+## Part 8. Turn on the metrics
+
+**Words used in this section**
+- A **metric** is a number that the agent measures, such as the count of events.
+- A **dashboard** is a page in Grafana that shows metrics as charts. A **panel** is one chart.
+- An **alert rule** is a check that Grafana runs each minute. It sends an email when the check fails.
+
+The agent sends its metrics to Grafana Cloud each minute. The code for this came after the first deploy, so the VPS of 24 December 2026 does not have the Grafana token. Do this part once.
+
+Do Steps 8.1 and 8.2 in this order. A deploy with no Grafana token fails before it changes the VPS, and the old agent keeps running.
+
+### Step 8.1. Set the Grafana token
+
+1. **Mac.**
+   ```
+   cd ~/govbase/apps/content-agent
+   bash deploy/set-secrets.sh
+   ```
+2. At stages 1 to 6, answer `n`. GitHub holds those values already.
+3. At stage 7, the wizard opens Grafana Cloud. Make an access policy named `govbase-content-agent`, for the stack that the pipeline uses. Tick the scope **Write** for metrics, and nothing more. Add a token with the same name and no expiration. Paste the token. It starts with `glc_`.
+
+Good: the last screen says `GitHub holds the nine secrets`, and `This run sent: GOVBASE_GRAFANA_API_TOKEN.`
+
+### Step 8.2. Deploy
+
+1. **Mac.** Push the commit with the metrics to `main` of `content-agent`.
+2. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Wait for the `deploy` run.
+
+Good: the run is green.
+
+If the deploy stops with `GOVBASE_GRAFANA_API_TOKEN is not set`, do Step 8.1, then click **Re-run all jobs**.
+
+### Step 8.3. Check the log
+
+**VPS**, as `deploy`, in `/opt/govbase-content`. Wait two minutes after the deploy.
+```
+docker compose exec content sh -c 'grep -E "metrics (not sent|sent again)" /data/content-agent.log | tail -n 1'
+docker compose logs --tail 20 content
+```
+The first command shows the newest line about the metrics. The log file stays across deploys, so an old line can still be there.
+
+Good: the first command prints nothing, or a line with `metrics sent again`. The second shows no `setting problem` line.
+
+If the newest line is `error: metrics not sent, the next sends are tried`, look at its reason. A line `error: metrics not sent at the stop` is from the stop of the old container: look at its time, and read the reason in the same way.
+
+| Reason | Cause |
+| --- | --- |
+| `status 401` | The token is wrong, or it is for another stack. Do Step 8.1 with `y` at stage 7, then deploy again |
+| `status 403` | The access policy has no **Write** scope for metrics |
+| `time limit` or an error name | The egress filter refuses the address. Run `docker compose logs --tail 30 network`, and check that `otlp-gateway-prod-gb-south-1.grafana.net` is in `docker/egress/allowed.list` |
+
+### Step 8.4. Import the dashboard
+
+**Browser.** Open Grafana, then **Dashboards**, then **New**, then **Import**. Upload `apps/content-agent/grafana/dashboards/content-agent.json`. Choose the folder **Govbase**.
+
+Good: the dashboard **Govbase content agent** shows the papers in the record within two minutes.
+
+The dashboard has five panels, which is the most that a Govbase dashboard may have: events by result, papers by state, judged papers by result, requests to Jev by result, and the time since the last event with the age of the oldest waiting paper. The line for the last event is empty after each deploy, until the next event comes.
+
+### Step 8.5. Send the alert rules
+
+The Grafana pages cannot import the file of the alert rules. The rules go in with the provisioning API of Grafana, which is a way for a program to make rules. The rules of the pipeline went in the same way.
+
+1. **Browser.** Sign in to Grafana in Chrome. Open **Connections**, then **Data sources**. Check that the Prometheus data source has the uid `grafanacloud-prom`: the address of its page ends with it.
+2. **Mac.** Open Claude Code in `~/govbase`. Ask: "Send the alert rules of `apps/content-agent/grafana/alerts.yaml` to Grafana from my browser, into the folder Govbase."
+3. **Browser.** Open **Alerting**, then **Alert rules**. Open the group `govbase-content-agent`. Give its rules the contact point `Govbase email`, if they do not have it.
+
+Good: the group `govbase-content-agent` shows seven rules, and each has the state **Normal**.
+
+| Alert | What it means |
+| --- | --- |
+| The content agent sends no metrics | Grafana got no metric for 15 minutes |
+| A paper of the content agent failed | A paper used all its tries |
+| Tries of the content agent fail | More than 5 tries failed in 15 minutes. A wrong R2 key or Jev key shows here first |
+| A paper waits for the judge for 6 hours | The judge is stopped, or each try fails |
+| The listener of the content agent fails | The listener answered 500 to an event, after it read the body |
+| Many events of the content agent have no good signature | More than 10 in 15 minutes. The Worker and the agent may hold different event secrets |
+| The content agent refuses the body of events | A signed event had wrong fields, or a body was over 64 KiB |
+
+## Part 9. Later work
 
 ### Look at the news values
 
@@ -423,7 +505,7 @@ docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const
 
 The log shows `paper try failed` with a reason. For R2 the reason has an error code, such as `AccessDenied`. The agent tries a paper 5 times, 60 minutes apart. After that the paper is `failed`, and only a new parse or scan brings it back. So fix a wrong key within 4 hours.
 
-1. **Mac.** Run the wizard of Step 4.2. Answer `y` only at the stage of that key: stage 5 for R2, stage 6 for Jev.
+1. **Mac.** Run the wizard of Step 4.2. Answer `y` only at the stage of that key: stage 5 for R2, stage 6 for Jev, stage 7 for Grafana.
 2. **Browser.** In the Actions tab, open the newest `deploy` run on `main`. Click **Re-run all jobs**.
 
 ### Roll back
@@ -452,9 +534,9 @@ Do this if your OVH account or a backup may be exposed.
    cloudflared tunnel route dns --overwrite-dns govbase-content content.govbase.co.uk
    ```
    Good: `cloudflared tunnel list` shows one row named `govbase-content`, with a new id. From the first command until the deploy of step 4, no event reaches the agent.
-3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key.
+3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key. At stage 7, make a new Grafana token.
 4. **Browser.** Deploy at once: in the Actions tab, open the newest `deploy` run on `main`, and click **Re-run all jobs**.
-5. **Browser.** When the deploy is green, delete the old R2 token in the Cloudflare dashboard and the old Jev key in your TypeSafe account.
+5. **Browser.** When the deploy is green, delete the old R2 token in the Cloudflare dashboard, the old Jev key in your TypeSafe account, and the old token of the access policy `govbase-content-agent` in Grafana Cloud.
 
 ### Change the update time or the restart time
 

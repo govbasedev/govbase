@@ -5,7 +5,8 @@ to start from it and then change it step by step. The first part is
 written in `apps/content-agent`: the listener, the record, the judge,
 the Docker image, the deploy and the wizard that sets the secrets. The
 owner deployed it on 24 December 2026, by the steps of
-`docs/content-agent-vps-runbook.md`. The change of the Worker that
+`docs/content-agent-vps-runbook.md`. The metrics for Grafana are
+written too. They go live with Part 8 of that runbook. The change of the Worker that
 sends the event is in `apps/pipeline-workers`. The owner deployed it
 on the same day, by Part 6 of the same runbook.
 
@@ -354,14 +355,20 @@ agent: the network container, the app, and `cloudflared`.
   these two times, so no server updates or restarts during the
   morning run of the pipeline at 06:00 UK time.
 
-Built today: the list of the network container holds Jev, R2 and the
-tunnel only. The tunnel sends every path to the listener, and the
+Built today: the list of the network container holds Jev, R2, the
+tunnel and the metrics address of Grafana Cloud only. The agent sends
+its metrics to Grafana Cloud each minute, and `grafana/` in the app
+holds one dashboard and the alert rules. A dashboard has at most 5
+panels, as in the pipeline. The README of the app lists the metrics. The tunnel sends every path to the listener, and the
 listener answers `/events` only: each other path gets 404. Each later
 part adds its own service and path.
 
 The secrets, as GitHub secrets of `content-agent`. The owner sets
 them with the wizard `deploy/set-secrets.sh`, and GitHub Actions
-writes them on the VPS at each deploy. The first eight exist today.
+writes them on the VPS at each deploy. GitHub holds the first eight
+today. The wizard and the deploy also have the last one,
+`GOVBASE_GRAFANA_API_TOKEN`: GitHub holds it after Step 8.1 of the
+runbook, and then it holds nine.
 The Worker holds the secret of the events as `CONTENT_EVENT_SECRET`.
 
 | Secret                                         | What it is                           |
