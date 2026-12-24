@@ -485,9 +485,12 @@ The agent writes each approved article as a file in the bucket
 is a Worker that reads the bucket. So an article is public in a few
 minutes, and no person deploys anything.
 
-- The address is
-  `https://govbase.co.uk/governments/<council slug>/<page slug>/`. It
-  never changes, also when the headline changes.
+- The address is `https://govbase.co.uk/articles/<page slug>/`. The
+  page slug is the title of the article in small letters. It never
+  changes, also when the headline changes. When another page has the
+  same title, the new page gets `-2` at the end.
+- `https://govbase.co.uk/articles/` lists every article, newest first.
+  There is no page for one council.
 - The page has the headline, the text, the dates, a link to the paper
   of the council, and links to our pages on the same matter and of the
   same council. The site also has a sitemap.
@@ -567,7 +570,10 @@ The issues in Linear stay, but the agent does not know them any more,
 so it does not answer a comment on them. The public pages stay too,
 until the next article goes public. Then the agent writes a new index
 with only the pages of its new record. So the old pages are no longer
-in the lists or the sitemap, but their addresses still work.
+in the lists or the sitemap, but their addresses still work. There is
+one exception. The new record does not know the old addresses. So a new
+article with the same title as an old page, also of another council,
+takes the address of that page and writes over it.
 
 ## The server
 

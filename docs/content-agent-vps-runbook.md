@@ -650,7 +650,7 @@ Good: it prints `Set Actions secret CLOUDFLARE_API_TOKEN for govbasedev/site`.
    ```
 3. **Mac.** Commit the change, with `bun.lock`, and push it to `main` of `site`.
 4. **Browser.** Open the Actions tab of `govbasedev/site`. Wait for the `deploy` run.
-5. **Browser.** Open `https://govbase.co.uk/governments/`.
+5. **Browser.** Open `https://govbase.co.uk/articles/`.
 
 Good: the run is green, and the page says "There are no articles yet". The address `https://govbase.co.uk/` still shows the 404 page.
 
@@ -699,7 +699,7 @@ docker compose exec content sh -c 'grep -E "article published|article taken down
 ```
 Good: one line `article published` for each approved article, then one line `pages saved`. With no approved article there are no such lines yet.
 
-**Browser.** Open `https://govbase.co.uk/governments/` after 5 minutes. Open an article, and check its link to the paper.
+**Browser.** Open `https://govbase.co.uk/articles/` after 5 minutes. Open an article, and check its link to the paper.
 
 | Line | Cause |
 | --- | --- |
