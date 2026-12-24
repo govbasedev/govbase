@@ -62,7 +62,7 @@ pipeline.
    asks Linear every 15 minutes, so a lost webhook does no harm.
 7. The text of an article lives in its issue, and the record of the
    agent keeps the approved text. An approved article goes public on
-   the site. See **The public pages**.
+   the live site. See **The public pages**.
 8. A final draft is written only when a person sets `Final draft`.
 9. At most three articles go public in a day. A person can choose none,
    one, two or three.
@@ -77,10 +77,15 @@ The owner decided these on 24 December 2026, for the work on search:
     the agent measures the pages in Bing. It uses no service of Google.
 14. The site is in Google Search Console too, the free tool of Google
     Search. A person reads its numbers there, and the agent does not.
-15. Search engines do not list the site, and it has no articles, until
-    its new design is complete. The design is tested at
+15. Search engines do not list the live site, and it has no articles,
+    until its new design is complete. The design is tested at
     `https://dev.govbase.co.uk`, which opens only from the owner's IP
     address.
+16. An article is on no site, on the test site only, or on both sites.
+    A person moves it with the status in Linear: `On dev` puts it on
+    the test site, and `Approved` puts it on the live site too. The
+    test site has its own bucket, `govbase-articles-dev`. See **The
+    test site**.
 
 ## The path
 
@@ -110,11 +115,13 @@ The owner decided these on 24 December 2026, for the work on search:
    agent changes the article with a live call.
 8. A person can set `Final draft`. The agent writes the last version
    with a live call, and sets `Waiting` again.
-9. A person sets `Approved` or `Rejected`. The agent saves the
-   decision and the text.
-10. The agent writes an approved article to the bucket of the articles,
-    and the site shows it.
-11. Once a week the agent reads from Bing how each page does. It can
+9. A person sets `On dev`. The agent writes the article to the bucket
+   of the test site, and the person reads it there.
+10. A person sets `Approved` or `Rejected`. The agent saves the
+    decision and the text.
+11. The agent writes an approved article to the bucket of the live
+    site, and the live site shows it.
+12. Once a week the agent reads from Bing how each page does. It can
     propose a change of one page.
 
 ## The events
@@ -435,7 +442,9 @@ harm.
 | --------------------------------- | ----------------------------------------------------- |
 | comments on a waiting issue       | changes the article with a live call to its edit model |
 | sets `Final draft`                | writes the last version with a live call to its final model, and sets `Waiting` again |
-| sets `Approved` or `Rejected`     | saves the decision and the text of that moment        |
+| sets `On dev`                     | saves the text of that moment, and shows it on the test site only |
+| sets `Approved`                   | saves the decision and the text of that moment, and shows it on both sites |
+| sets `Rejected`                   | saves the decision and the text of that moment, and takes it off both sites |
 | edits the description by hand     | nothing. The next change starts from the edited text  |
 
 **A change.** The live call holds the text of the part, the article as
@@ -453,9 +462,10 @@ it is in Linear now, and all new comments of the issue.
   person approved or rejected the article in between, the agent puts
   back the text that the person saw. Only an edit by hand, or an
   approval of a final draft, in that same second can be lost.
-- When Linear fails at that moment, the issue can be `Approved` with a
-  text that the person did not see. The agent does not publish it. It
-  sets `Waiting` again and asks the person to check the text.
+- When Linear fails at that moment, the issue can be `Approved` or
+  `On dev` with a text that the person did not see. The agent does not
+  put it on a site. It sets `Waiting` again and asks the person to
+  check the text.
 - The agent saves its answer in the record before it sends it to
   Linear. So when Linear fails halfway, the next look sends the rest,
   and the model is not paid again. After 5 failed sends the agent
@@ -505,8 +515,9 @@ minutes, and no person deploys anything.
 
 | A person changes an approved issue to | What happens |
 | --- | --- |
-| `Waiting` or `Final draft` | The review opens again. The site keeps the old text until the next `Approved` |
-| `Rejected` | The page goes off the site. When the article was an update, the older article comes back |
+| `Waiting` or `Final draft` | The review opens again. Both sites keep the old text |
+| `On dev` | The test site shows the new text. The live site keeps the old text until the next `Approved` |
+| `Rejected` | The page goes off both sites. When the article was an update, the older article comes back |
 
 - One address holds one matter of one council. The article with the
   latest approval is on the page, by the time that Linear gives.
@@ -517,6 +528,39 @@ minutes, and no person deploys anything.
   try failed.
 - After a start, the site stays as it is until the agent has read the
   statuses from Linear.
+
+## The test site
+
+**Words used in this section**
+
+- **Live site:** `https://govbase.co.uk`. Everyone can open it.
+- **Test site:** `https://dev.govbase.co.uk`. Only the owner can open
+  it.
+- **Promote:** to move an article from the test site to the live site.
+- **Hash:** a short code that changes when a text changes.
+
+An article is in one of three places. Its status in Linear says which:
+
+| Status in Linear | On the test site | On the live site |
+| --- | --- | --- |
+| `Waiting`, `Final draft` or `Rejected` | No | No |
+| `On dev` | Yes | No |
+| `Approved` | Yes | Yes |
+
+- There is one exception. While a person changes a live article, the
+  live site keeps the old text until the next `Approved`.
+- To promote an article, a person changes `On dev` to `Approved`. The
+  live site shows the text that the issue has at that moment, at the
+  address that the article had on the test site.
+- `On dev` is not required. A person can set `Approved` at once, and
+  the article goes on both sites.
+- Each site has its own bucket, and one key writes to both. A bucket
+  of its own means that the live site cannot show an article that no
+  person approved, also when the site has a fault.
+- The test site shows all pages of the live site too. So the new
+  design is tested with real pages.
+- The agent keeps the hash of each file of the test site in its
+  record, and writes only the files that changed.
 
 ## The look at Bing
 
@@ -561,8 +605,9 @@ The record is one SQLite file on the volume of the VPS. It holds:
 | `paper_names`    | name in a judged paper of the last 30 days                 |
 | `matters`        | article whose matter was looked up                         |
 | `matter_links`   | pair of articles on the same matter                        |
-| `pages`          | article that went public: its page, its text and its dates |
+| `pages`          | article that has an address: its page, its text and its dates |
 | `page_files`     | page: which text its file in the bucket has                |
+| `dev_files`      | file of the test site: the hash of its text                |
 | `page_looks`     | look at Bing                                               |
 | `page_results`   | page and day: the views, the clicks and the place in Bing  |
 | `page_proposals` | article with a proposed change that waits for a person     |
@@ -570,7 +615,8 @@ The record is one SQLite file on the volume of the VPS. It holds:
 The id of an article is also the id of its issue in Linear.
 
 The agent writes nothing to the D1 database, and in R2 only to the
-bucket `govbase-articles`. When the file is lost, the papers that wait
+buckets `govbase-articles` and `govbase-articles-dev`. When the file is
+lost, the papers that wait
 are lost, and so are the results of the test of two models and of Bing.
 The issues in Linear stay, but the agent does not know them any more,
 so it does not answer a comment on them. The public pages stay too,
@@ -623,7 +669,7 @@ the secret of the events as `CONTENT_EVENT_SECRET`.
 | `GOVBASE_LINEAR_CLIENT_ID`, `GOVBASE_LINEAR_CLIENT_SECRET` | The sign-in of the app `Govbase` |
 | `GOVBASE_LINEAR_WEBHOOK_SECRET`                | The signing secret of the webhook    |
 | `GOVBASE_GRAFANA_API_TOKEN`                    | The token that sends metrics         |
-| `GOVBASE_ARTICLES_ACCESS_KEY_ID`, `GOVBASE_ARTICLES_SECRET_ACCESS_KEY` | A key for the bucket `govbase-articles` only |
+| `GOVBASE_ARTICLES_ACCESS_KEY_ID`, `GOVBASE_ARTICLES_SECRET_ACCESS_KEY` | A key for the buckets `govbase-articles` and `govbase-articles-dev` only |
 | `GOVBASE_BING_API_KEY`                         | The key of Bing Webmaster Tools      |
 
 ## What stops in the pipeline
@@ -718,6 +764,8 @@ These stay, because the parser benchmark uses them: `jev.model`, and
    on 24 December 2026, before parts 2 and 3.
 5. The same matter, the public pages and the look at Bing. Written on
    24 December 2026. The scope is `docs/content-agent-search-scope.md`.
+6. The test site with its own bucket, and the status `On dev`. Written
+   on 24 December 2026.
 
 ## Sources
 

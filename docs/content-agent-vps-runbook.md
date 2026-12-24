@@ -7,9 +7,9 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 - **VPS:** a terminal on the VPS, after you log in with SSH.
 - **Browser:** a web page.
 
-**What the agent does.** It listens for events, and asks Jev about each paper. After Part 9 it also writes articles for the best papers, and puts them in Linear for you to review. After Part 10 it puts each article that you approve on the site. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
+**What the agent does.** It listens for events, and asks Jev about each paper. After Part 9 it also writes articles for the best papers, and puts them in Linear for you to review. After Part 10 it puts an article on the test site when you set `On dev`, and on the live site when you set `Approved`. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
 
-**Where you are.** You did Parts 2 to 6, Part 9 and Steps 10.1 to 10.5 on 24 December 2026. Step 10.6 is next. The site has no articles and is not in search engines until its new design is complete.
+**Where you are.** You did Parts 2 to 6, Part 9 and Steps 10.1 to 10.7 on 24 December 2026. Steps 10.8 to 10.10 are next: they put articles on the test site. The live site has no articles and is not in search engines until its new design is complete.
 
 ## Part 1. What makes the VPS safe
 
@@ -440,10 +440,9 @@ Good: the last screen says `GitHub holds the sixteen secrets`, and names the val
 
 ### Step 8.2. Deploy
 
-**Before you push.** Read "Do not push `content-agent`" at the start of Part 10. This push can put your approved articles on the site.
-
-1. **Mac.** Push the commit with the metrics to `main` of `content-agent`.
-2. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Wait for the `deploy` run.
+1. **Browser.** Do Step 10.7, and point 1 of Step 10.9. `main` also holds the part that puts articles on the sites, so an issue that is `Approved` goes live after this push.
+2. **Mac.** Push the commit with the metrics to `main` of `content-agent`.
+3. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Wait for the `deploy` run.
 
 Good: the run is green.
 
@@ -512,7 +511,7 @@ The first round starts about a minute after the deploy, when two things are true
 
 **Browser.** Open Linear, then **Settings**, then the team **Content**, then **Issue statuses**. Add a status under **Started** with the name `Final draft`. Write the name exactly like this.
 
-Good: the team has the statuses `Waiting`, `Final draft`, `Approved` and `Rejected`. The agent makes no issue when one of them is missing.
+Good: the team has the statuses `Waiting`, `Final draft`, `Approved` and `Rejected`. The agent makes no issue when one of them is missing. Step 10.7 adds one more, `On dev`.
 
 ### Step 9.2. Check the models
 
@@ -594,10 +593,13 @@ A failed draft has three tries, an hour apart. So fix a wrong key within two hou
 | --- | --- |
 | write a comment | changes the article, and lists only the changed sentences in a comment |
 | set `Final draft` | writes the last version, and sets `Waiting` again |
+| set `On dev` | shows the article on the test site only, after Step 10.9 |
 | set `Approved` or `Rejected` | saves your decision |
 | edit the text yourself | nothing. The next change starts from your text |
 
-You do not need a final draft. Set `Approved` when the first draft is good.
+You do not need a final draft. A good first draft can go to the site as it is.
+
+**Do not set `Approved` before Step 10.12.** It puts the article on the live site.
 
 ### Step 9.8. Import the dashboard of the models
 
@@ -615,7 +617,9 @@ With three articles in a day, wait some weeks before you choose a model from it.
 - **Bing Webmaster Tools** is the free tool in which Bing shows how people find a site. Copilot finds its sources with Bing.
 - **Google Search Console** is the same kind of tool for Google Search.
 - To **list** a page means that a search engine shows it in its results.
-- The **test site** is a second copy of the site, at `https://dev.govbase.co.uk`. You try the new design there.
+- The **test site** is a second copy of the site, at `https://dev.govbase.co.uk`. You try the new design there, and read articles there before they go public.
+- The **live site** is `https://govbase.co.uk`. Everyone can open it.
+- To **promote** an article means to move it from the test site to the live site.
 - An **IP address** is the number of your internet connection.
 - The **place** of a page is where it stands in the results of a search. Place 1 is the top.
 
@@ -623,12 +627,22 @@ Do the steps in this order:
 
 | Steps | When | What |
 | --- | --- | --- |
-| 10.1 to 10.5 | Done | The site is online with no articles, and hidden from search engines. The test site is open for your IP address only |
-| 10.6 | Now | Add the site to Bing and Google |
-| 10.7 to 10.12 | When the new design is complete | Put the design live, put the articles on the site, let search engines list it |
-| 10.13 and 10.14 | After that | Daily use |
+| 10.1 to 10.7 | Done | The site is online with no articles, and hidden from search engines. The test site is open for your IP address only. Bing and Google know that you own the site. Linear has the status `On dev` |
+| 10.8 to 10.10 | Now | Put articles on the test site |
+| 10.11 to 10.13 | When the new design is complete | Put the design live, promote the articles, let search engines list the site |
+| 10.14 and 10.15 | After that | Daily use |
 
-**Do not push `content-agent` before Step 10.10.** Each push of its `main` puts the agent live. Then each article that has the status `Approved` in Linear goes public about a minute later. Until then, the agent on the server still writes its articles in Linear, and you can still review them.
+The status of an issue in Linear says where its article is:
+
+| Status in Linear | On the test site | On the live site |
+| --- | --- | --- |
+| `Waiting`, `Final draft` or `Rejected` | No | No |
+| `On dev` | Yes | No |
+| `Approved` | Yes | Yes |
+
+There is one exception. While you change an article that is live, the live site keeps its old text until you set `Approved` again.
+
+**Do not set `Approved` before Step 10.12.** After Step 10.9, each article that has the status `Approved` goes on the live site about a minute later. The live site is hidden from search engines, but everyone who has the address can open it.
 
 ### Step 10.1. Make the bucket
 
@@ -725,15 +739,73 @@ This step only proves that you own the site. The site stays hidden, because of S
 
 Good: both tools have the site in their list, with no request to verify it. Keep both DNS records: without them the proof ends. A new record can take some hours before a tool finds it.
 
-Both tools can say later that a page is not listed because of `noindex`. That is right until Step 10.12.
+Both tools can say later that a page is not listed because of `noindex`. That is right until Step 10.13.
 
-On 24 December 2026 both DNS records were added, and the public DNS shows them. Google added its record itself, after you authorised it in Cloudflare, and Google shows you as a verified owner. If Google says that you have no access, change to the Google account that you verified with. Bing has the site in its list, but **Verify** gave `Unexpected error occurred` three times. Bing does not say why. Try **Verify** again later. Do not add the record a second time.
+On 24 December 2026 both DNS records were added, and the public DNS shows them. Google added its record itself, after you authorised it in Cloudflare, and Google shows you as a verified owner. If Google says that you have no access, change to the Google account that you verified with. In Bing, **Verify** gave `Unexpected error occurred` three times. Bing then took the site from Google Search Console, with its import, and says that the site needs no code of its own. If **Verify** fails again one day, use that import.
 
-Get this done before Step 10.8. The agent reads the numbers of the site from Bing, and Bing gives them only to an owner it has verified.
+Step 10.12 needs this. The agent reads the numbers of the live site from Bing, and Bing gives them only to an owner it has verified. The test site does not need it.
+
+### Step 10.7. Add the status `On dev` and the second bucket
+
+1. **Browser.** Open Linear, then **Settings**, then the team **Content**, then **Issue statuses**. Add a status under **Started** with the name `On dev`. Write the name exactly like this.
+2. **Mac.** Look for the bucket of the test site, and make it if it is not there:
+   ```
+   cd ~/govbase/apps/site
+   bunx wrangler r2 bucket list --jurisdiction eu
+   bunx wrangler r2 bucket create govbase-articles-dev --jurisdiction eu
+   ```
+   Leave out the last line when the list has the name already.
+
+Good: the team has the five statuses `Waiting`, `Final draft`, `On dev`, `Approved` and `Rejected`, and the list has `govbase-articles` and `govbase-articles-dev`. The agent makes no issue when a status is missing. The bucket and the status were made on 24 December 2026.
+
+### Step 10.8. Set the three new secrets
+
+1. **Mac.**
+   ```
+   cd ~/govbase/apps/content-agent
+   bash deploy/set-secrets.sh
+   ```
+2. Answer `n` at stages 1 to 10. GitHub holds those values already.
+3. At stage 11, make a new R2 token with the name `govbase-articles`. Choose **Object Read & Write**, and **Apply to specific buckets only** with the two buckets `govbase-articles` and `govbase-articles-dev`, and no other. Paste the two values under **S3 clients**.
+4. At stage 12, open Bing Webmaster Tools, then **Settings**, then **API access**. Accept the terms if Bing asks. Open **API Key**, and click **Generate API Key**. Paste the key.
+5. If Bing gives no key because it has not verified the site yet, type `not-ready` at stage 12. The test site works without Bing, and the agent asks Bing nothing while no article is live. Step 10.12 has the point where you set the real key.
+
+Good: the last screen says `GitHub holds the sixteen secrets`.
+
+### Step 10.9. Deploy the test site and the agent
+
+1. **Browser.** Open the team `Content` in Linear. No issue may have the status `Approved` yet. Set each one that has it to `Waiting`.
+2. **Mac.** Push the commits to `dev` of `site`. The test site then reads its own bucket.
+3. **Mac.** Push the commits to `main` of `content-agent`.
+4. **Browser.** Open the Actions tab of `govbasedev/site` and of `govbasedev/content-agent`. Wait for the two `deploy` runs.
+
+Good: both runs are green. If the run of `content-agent` stops with a name and `is not set`, do Step 10.8, then click **Re-run all jobs**.
+
+### Step 10.10. Read articles on the test site
+
+1. **Browser.** In Linear, open an issue with the label `Article`, and set `On dev`.
+2. **Browser.** Open `https://dev.govbase.co.uk/articles/` after 5 minutes. Open the article, and check its link to the paper.
+3. To change the article, set `Waiting` and write a comment, or edit the text. The article leaves the test site. Set `On dev` again to see the new text there.
+
+Good: the article is on the test site, and `https://govbase.co.uk/articles/` still says that there are no articles yet.
+
+If the article does not come, look at the log. **VPS**, as `deploy`, in `/opt/govbase-content`.
+```
+docker compose exec content sh -c 'grep -E "article decided|has no text|holds the page|dev pages|Linear|linear|tick failed" /data/content-agent.log | tail -n 20'
+```
+A good log has one line `article decided`, then one line `dev pages saved`.
+
+| Line | Cause |
+| --- | --- |
+| `dev pages not saved, a later try comes` with `AccessDenied` | The R2 key is wrong, or it is not for both buckets. Do "If a key is wrong" in Part 11, stage 11. The agent tries again each 15 minutes |
+| `dev pages not saved, a later try comes` with `NoSuchBucket` | Do Step 10.7 |
+| A line with `linear: the team has no On dev` | Do Step 10.7 |
+| `article on dev has no text` | The issue has no title or no text. Write them, set `Waiting`, then `On dev` |
+| `later decision holds the page on dev` | No fault. Another article on the same matter got its status after this one, so the page shows that one |
 
 **Stop here until the new design is complete.**
 
-### Step 10.7. Put the new design live
+### Step 10.11. Put the new design live
 
 **Mac.** Merge the branch `dev` into `main`, and push it.
 ```
@@ -746,50 +818,28 @@ Good: the `deploy` run of `main` is green, and `https://govbase.co.uk/articles/`
 
 If the merge says `Not possible to fast-forward`, `main` has a commit that `dev` does not have. Copy the message into Claude Code.
 
-### Step 10.8. Set the three new secrets
+### Step 10.12. Promote the first articles
 
-1. **Mac.**
+1. **Mac.** Only if you typed `not-ready` for the Bing key: do Step 10.6, then run the wizard of Step 10.8 again. Answer `y` only at stage 12, and paste the real key. Then open the newest `deploy` run of `content-agent` on `main`, and click **Re-run all jobs**.
+2. **Browser.** In Linear, set `Approved` on each article that you read on the test site and that can go public.
+3. **VPS**, as `deploy`, in `/opt/govbase-content`.
    ```
-   cd ~/govbase/apps/content-agent
-   bash deploy/set-secrets.sh
+   docker compose exec content sh -c 'grep -E "article published|article taken down|has no text|page|matter read|Bing|tick failed" /data/content-agent.log | tail -n 20'
    ```
-2. Answer `n` at stages 1 to 10. GitHub holds those values already.
-3. At stage 11, make a new R2 token with the name `govbase-articles`. Choose **Object Read & Write**, and **Apply to specific buckets only** with the bucket `govbase-articles` and no other. Paste the two values under **S3 clients**.
-4. At stage 12, open Bing Webmaster Tools, then **Settings**, then **API access**. Accept the terms if Bing asks. Open **API Key**, and click **Generate API Key**. Paste the key.
+4. **Browser.** Open `https://govbase.co.uk/articles/` after 5 minutes. Open an article, and check its link to the paper.
 
-Good: the last screen says `GitHub holds the sixteen secrets`.
-
-### Step 10.9. Choose what goes public
-
-**Browser.** Open the team `Content` in Linear. Read each issue with the status `Approved`. Leave it if it can go public. Set `Rejected` if not.
-
-### Step 10.10. Deploy the agent
-
-1. **Mac.** Push the commits to `main` of `content-agent`.
-2. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Wait for the `deploy` run.
-
-Good: the run is green. If it stops with a name and `is not set`, do Step 10.8, then click **Re-run all jobs**.
-
-### Step 10.11. Check the first page
-
-**VPS**, as `deploy`, in `/opt/govbase-content`.
-```
-docker compose exec content sh -c 'grep -E "article published|article taken down|has no text|page|matter read|Bing|tick failed" /data/content-agent.log | tail -n 20'
-```
-Good: one line `article published` for each approved article, then one line `pages saved`. With no approved article there are no such lines yet.
-
-**Browser.** Open `https://govbase.co.uk/articles/` after 5 minutes. Open an article, and check its link to the paper.
+Good: the log has one line `article published` for each approved article, then one line `pages saved`. The live site shows the same text as the test site, at the same address.
 
 | Line | Cause |
 | --- | --- |
-| `pages not saved, a later try comes` with `AccessDenied` | The R2 key is wrong, or it is for another bucket. Do "If a key is wrong" in Part 11, stage 11. The agent tries again each 15 minutes |
+| `pages not saved, a later try comes` with `AccessDenied` | The R2 key is wrong, or it is not for both buckets. Do "If a key is wrong" in Part 11, stage 11. The agent tries again each 15 minutes |
 | `pages not saved, a later try comes` with `NoSuchBucket` | Do Step 10.1 |
 | `approved article has no text` | The issue has no title or no text, so it gets no page. Write them, set `Waiting`, then `Approved` |
 | `later approval holds the page` | No fault. Another article on the same matter was approved after this one, so the page shows that one |
 | `look at Bing failed` with `bing: status` and a number | The key of Bing is wrong, or the site is not verified. Do Step 10.6, then stage 12 of Step 10.8. The agent looks again a day later |
 | `draft failed` with `jev: no answer on an article of the same matter` | Jev did not answer. The agent tries again after an hour |
 
-### Step 10.12. Let search engines list the site
+### Step 10.13. Let search engines list the site
 
 Do this when the design is live and the first articles look right.
 
@@ -810,22 +860,24 @@ Do this when the design is live and the first articles look right.
 
 Good: point 2 prints only the title of the page, and both tools accept the sitemap. When point 2 prints nothing, the page did not load. It can take days or weeks before a page shows in the results. The test site stays hidden.
 
-### Step 10.13. Change or remove a public article
+### Step 10.14. Change or remove a public article
 
 **Browser.** In Linear, on the issue of the article:
 
 | You | What happens |
 | --- | --- |
-| set `Waiting` | The review opens again. The site keeps the old text until you set `Approved` |
-| set `Rejected` | The page goes off the site. If the article was an update of an older one, the older one comes back |
+| set `Waiting` | The review opens again. Both sites keep the old text |
+| set `On dev` after your change | The test site shows the new text. The live site keeps the old text until you set `Approved` |
+| set `Approved` | Both sites show the new text |
+| set `Rejected` | The page goes off both sites. If the article was an update of an older one, the older one comes back |
 | set `Approved` on a rejected article, in 30 days | The page is public again |
-| edit the text and leave it `Approved` | Nothing. Set `Waiting`, then `Approved` |
+| edit the text and leave it `Approved` | Nothing. Set `Waiting`, then `On dev` or `Approved` |
 
 A reader can see an old page for 5 minutes more, because the browser keeps it for that time.
 
 Once a week the agent can add a comment that proposes a change of one page. To use it, set `Waiting` on or before the day that the comment names, 14 days later. To leave the page as it is, do nothing.
 
-### Step 10.14. See how the pages do
+### Step 10.15. See how the pages do
 
 **VPS**, as `deploy`, in `/opt/govbase-content`. This shows the views, the clicks and the place of each page in Bing in the last 28 days:
 ```
@@ -841,10 +893,9 @@ The table is empty until Bing has shown a page. That can take some weeks.
 
 ### Change a model
 
-**Before Step 10.10 is done,** read "Do not push `content-agent`" at the start of Part 10. This push can put your approved articles on the site.
-
-1. **Mac.** Edit the line of the stage in `apps/content-agent/deploy/settings.list`. Commit it and push it to `main`.
-2. An article that was picked before keeps its old models. The old model stays in the table of the dashboard.
+1. If Step 10.9 is not done yet, do Step 10.7 and point 1 of Step 10.9 first. An issue that is `Approved` goes live after the push.
+2. **Mac.** Edit the line of the stage in `apps/content-agent/deploy/settings.list`. Commit it and push it to `main`.
+3. An article that was picked before keeps its old models. The old model stays in the table of the dashboard.
 
 ### Look at the news values
 
@@ -900,7 +951,7 @@ Do this if your OVH account or a backup may be exposed.
    cloudflared tunnel route dns --overwrite-dns govbase-content content.govbase.co.uk
    ```
    Good: `cloudflared tunnel list` shows one row named `govbase-content`, with a new id. From the first command until the deploy of step 4, no event reaches the agent.
-3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key. At stage 7, make a new Grafana token. At stage 8, make a new OpenRouter key. At stages 9 and 10, make a new client secret and a new signing secret in Linear. At stage 11, make a new R2 token for `govbase-articles`. At stage 12, make a new key in Bing Webmaster Tools.
+3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key. At stage 7, make a new Grafana token. At stage 8, make a new OpenRouter key. At stages 9 and 10, make a new client secret and a new signing secret in Linear. At stage 11, make a new R2 token for the two buckets `govbase-articles` and `govbase-articles-dev`. At stage 12, make a new key in Bing Webmaster Tools.
 4. **Browser.** Deploy at once: in the Actions tab, open the newest `deploy` run on `main`, and click **Re-run all jobs**.
 5. **Browser.** When the deploy is green, delete the two old R2 tokens in the Cloudflare dashboard, the old Jev key in your TypeSafe account, the old token of the access policy `govbase-content-agent` in Grafana Cloud, and the old key in OpenRouter. In Bing Webmaster Tools, look at **API access**. If the old key is still there, delete it.
 
