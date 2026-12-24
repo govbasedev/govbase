@@ -8,7 +8,8 @@ to start from it and then change it step by step.
 | The listener, the record, the judge, the deploy   | Live                                              |
 | The metrics for Grafana                           | Written. Live with Part 8 of the runbook          |
 | The event of the Worker, in `pipeline-workers`    | Live                                              |
-| The round, the writing, the test of two models, the review in Linear | Written. Live with Part 9 of the runbook |
+| The round, the writing, the test of two models, the review in Linear | Live |
+| The same matter, the public pages, the look at Bing | Written. Live with Part 10 of the runbook |
 
 The runbook is `docs/content-agent-vps-runbook.md`.
 
@@ -59,10 +60,21 @@ pipeline.
    webhook starts, such as an edit or a change, is always a live call.
 6. Linear sends its webhooks straight to the agent. The agent also
    asks Linear every 15 minutes, so a lost webhook does no harm.
-7. The first build ends when a person sets `Approved` in Linear. The
-   text of the article lives in the issue, and the record of the agent
-   keeps the approved text. The publish to the site is later work.
+7. The text of an article lives in its issue, and the record of the
+   agent keeps the approved text. An approved article goes public on
+   the site. See **The public pages**.
 8. A final draft is written only when a person sets `Final draft`.
+9. At most three articles go public in a day. A person can choose none,
+   one, two or three.
+
+The owner decided these on 24 December 2026, for the work on search:
+
+10. Jev answers one question to say if two papers are about the same
+    matter. The pass mark is 80.
+11. The public articles live in a new R2 bucket, `govbase-articles`.
+12. A public page has a link to the source, and no line about AI.
+13. The readers use Copilot. Copilot finds its sources with Bing, so
+    the agent measures the pages in Bing. It uses no service of Google.
 
 ## The path
 
@@ -83,8 +95,9 @@ pipeline.
 4. When no event came for 30 minutes and no first draft is open, the
    agent starts a round, at most one with articles in a day. It picks
    the best papers.
-5. The agent sends one writing request for each picked paper, in one
-   batch for each model.
+5. The agent looks for other councils and older articles on the same
+   matter. Then it sends one writing request for each picked paper, in
+   one batch for each model.
 6. When a batch is done, code and Jev check each article. The agent
    makes one Linear issue for each article, with the status `Waiting`.
 7. A person comments on the issue. Linear sends a webhook, and the
@@ -93,6 +106,10 @@ pipeline.
    with a live call, and sets `Waiting` again.
 9. A person sets `Approved` or `Rejected`. The agent saves the
    decision and the text.
+10. The agent writes an approved article to the bucket of the articles,
+    and the site shows it.
+11. Once a week the agent reads from Bing how each page does. It can
+    propose a change of one page.
 
 ## The events
 
@@ -283,6 +300,44 @@ test that works, with as little proofreading as possible.
   and model: the articles, the approved ones, the rejected ones, the
   changes that a person asked for, and the texts that failed a check.
 
+## The same matter
+
+**Words used in this section**
+
+- **Matter:** one named thing that councils decide on, such as one
+  fund, one law, one scheme or one place.
+- **Name:** two or three words in a row that start with a capital
+  letter, such as "household support fund".
+
+Many sites can sum up one paper. Only we hold the papers of many
+councils. So the agent looks for the matter of a paper in the other
+papers, before it writes. It does this once for each article.
+
+- When a paper is judged, code saves the names in its text.
+- Code finds the papers of other councils, and our own articles, that
+  share a name with the picked paper. A rare name counts more. The
+  other articles of the same round are in the look too.
+- Jev then says if two texts are about the same matter. Without Jev, a
+  shared name such as "Audit Committee" would give a false match.
+
+| What is found | What the agent does with it |
+| --- | --- |
+| Papers of other councils | It gives the model one fact: "at least N other councils have a paper on the same matter", with at most five names |
+| An article of another council | The two pages link to each other |
+| An article of the same council | The new article is an update of the older one, and takes its page |
+
+Why it works in this way:
+
+- **Code counts, not the model.** A model can make up a number.
+- **"At least".** The record holds only the papers of the last 30 days,
+  and Jev reads at most 20 of them for one article. So the true number
+  can be higher, and is never lower.
+- **One page for each matter of a council.** Two pages on one matter
+  take readers from each other in a search.
+- **No answer means no guess.** When Jev does not answer about one of
+  our own articles, the draft waits. A wrong match writes over a public
+  page.
+
 ## The first pass
 
 The agent sends the writing requests of a round to OpenRouter as one
@@ -392,6 +447,9 @@ it is in Linear now, and all new comments of the issue.
   person approved or rejected the article in between, the agent puts
   back the text that the person saw. Only an edit by hand, or an
   approval of a final draft, in that same second can be lost.
+- When Linear fails at that moment, the issue can be `Approved` with a
+  text that the person did not see. The agent does not publish it. It
+  sets `Waiting` again and asks the person to check the text.
 - The agent saves its answer in the record before it sends it to
   Linear. So when Linear fails halfway, the next look sends the rest,
   and the model is not paid again. After 5 failed sends the agent
@@ -414,6 +472,73 @@ The owner changes the address of the webhook in Linear to
 part of the Worker does nothing. It is still in `pipeline-workers`, and
 goes away in a later change, with its secret and its status names.
 
+## The public pages
+
+**Words used in this section**
+
+- **Bucket:** a folder for files at Cloudflare R2.
+- **Page slug:** the last part of the address of a page.
+- **Sitemap:** a file that lists our pages for a search engine.
+
+The agent writes each approved article as a file in the bucket
+`govbase-articles`, with an index of all pages. The site, `apps/site`,
+is a Worker that reads the bucket. So an article is public in a few
+minutes, and no person deploys anything.
+
+- The address is
+  `https://govbase.co.uk/governments/<council slug>/<page slug>/`. It
+  never changes, also when the headline changes.
+- The page has the headline, the text, the dates, a link to the paper
+  of the council, and links to our pages on the same matter and of the
+  same council. The site also has a sitemap.
+- The bucket has its own key. The key of the bucket `govbase` still
+  only reads, so a fault of the agent cannot harm the papers.
+
+| A person changes an approved issue to | What happens |
+| --- | --- |
+| `Waiting` or `Final draft` | The review opens again. The site keeps the old text until the next `Approved` |
+| `Rejected` | The page goes off the site. When the article was an update, the older article comes back |
+
+- One address holds one matter of one council. The article with the
+  latest approval is on the page, by the time that Linear gives.
+- A person can approve a rejected article again for 30 days.
+- The record of the agent decides what is public, and the bucket
+  follows. When the bucket fails, the agent tries again after 15
+  minutes. So a rejected text goes off the site also when the first
+  try failed.
+- After a start, the site stays as it is until the agent has read the
+  statuses from Linear.
+
+## The look at Bing
+
+**Words used in this section**
+
+- **Place:** where a page stands in the results of a search. Place 1
+  is the top.
+- **View:** one time that a page shows in the results.
+- **Bing Webmaster Tools:** the free tool in which Bing shows how
+  people find a site.
+
+Once a week the agent asks Bing for the views, the clicks and the place
+of each page, and keeps them in its record. Then it can propose a
+change of one page.
+
+- It chooses a page at place 4 to 20, with 20 views or more in 28 days.
+  Such a page is near the top, so a small change can help. The text
+  must be 28 days old, and a page gets one proposal in 90 days.
+- The change answers the searches that people used to find the page.
+  It uses only facts of the paper, and passes the same checks as an
+  edit.
+- The proposal is a comment on the approved issue. A person who wants
+  it sets `Waiting` in 14 days, checks the text and sets `Approved`.
+  With no answer, nothing changes. So search never changes a page on
+  its own.
+- Strangers write the searches. They go to the model as data, after a
+  check of their form.
+
+Bing gives no numbers for Copilot to a program. A person reads them on
+the page **AI Performance** of Bing Webmaster Tools.
+
 ## The record
 
 The record is one SQLite file on the volume of the VPS. It holds:
@@ -424,13 +549,25 @@ The record is one SQLite file on the volume of the VPS. It holds:
 | `papers`         | paper: its facts, its run ids, its state and its try count |
 | `parts`          | part of a judged paper: its news value and its answers     |
 | `articles`       | article: its paper, its round, its three models, its batch, its state, its text and its counts |
+| `paper_names`    | name in a judged paper of the last 30 days                 |
+| `matters`        | article whose matter was looked up                         |
+| `matter_links`   | pair of articles on the same matter                        |
+| `pages`          | article that went public: its page, its text and its dates |
+| `page_files`     | page: which text its file in the bucket has                |
+| `page_looks`     | look at Bing                                               |
+| `page_results`   | page and day: the views, the clicks and the place in Bing  |
+| `page_proposals` | article with a proposed change that waits for a person     |
 
 The id of an article is also the id of its issue in Linear.
 
-The agent writes nothing to the D1 database and nothing to R2. When
-the file is lost, the papers that wait are lost, and so are the results
-of the test of two models. The issues in Linear stay, but the agent
-does not know them any more, so it does not answer a comment on them.
+The agent writes nothing to the D1 database, and in R2 only to the
+bucket `govbase-articles`. When the file is lost, the papers that wait
+are lost, and so are the results of the test of two models and of Bing.
+The issues in Linear stay, but the agent does not know them any more,
+so it does not answer a comment on them. The public pages stay too,
+until the next article goes public. Then the agent writes a new index
+with only the pages of its new record. So the old pages are no longer
+in the lists or the sitemap, but their addresses still work.
 
 ## The server
 
@@ -440,7 +577,7 @@ agent: the network container, the app, and `cloudflared`.
 - One user runs the app. No code that a model wrote runs on this
   server, so the second user of the improve agent is not needed.
 - The network container lets traffic out only to Jev, OpenRouter,
-  Linear, R2, Grafana and the tunnel. No address of a council is on
+  Linear, R2, Bing, Grafana and the tunnel. No address of a council is on
   the list, so the agent cannot request `paperUrl`.
 - The tunnel gives two paths: `/events` for the Worker and `/linear`
   for Linear. Each checks a signature with its own secret. Every other
@@ -458,7 +595,7 @@ The agent sends its metrics to Grafana Cloud each minute, and
 dashboard has at most 5 panels, as in the pipeline. The README of the
 app lists the metrics.
 
-The secrets are GitHub secrets of `content-agent`, thirteen in all.
+The secrets are GitHub secrets of `content-agent`, sixteen in all.
 The owner sets them with the wizard `deploy/set-secrets.sh`, and
 GitHub Actions writes them on the VPS at each deploy. The Worker holds
 the secret of the events as `CONTENT_EVENT_SECRET`.
@@ -474,6 +611,8 @@ the secret of the events as `CONTENT_EVENT_SECRET`.
 | `GOVBASE_LINEAR_CLIENT_ID`, `GOVBASE_LINEAR_CLIENT_SECRET` | The sign-in of the app `Govbase` |
 | `GOVBASE_LINEAR_WEBHOOK_SECRET`                | The signing secret of the webhook    |
 | `GOVBASE_GRAFANA_API_TOKEN`                    | The token that sends metrics         |
+| `GOVBASE_ARTICLES_ACCESS_KEY_ID`, `GOVBASE_ARTICLES_SECRET_ACCESS_KEY` | A key for the bucket `govbase-articles` only |
+| `GOVBASE_BING_API_KEY`                         | The key of Bing Webmaster Tools      |
 
 ## What stops in the pipeline
 
@@ -496,14 +635,15 @@ These stay, because the parser benchmark uses them: `jev.model`, and
 `readListedPapers`, which `store:read-paper-sample` calls. The rows of
 `runs` with the step `content` stay as they are.
 
-## Not in the first build
+## Not built
 
-- The publish of an approved article to the site.
-- A check of the article at the moment of approval.
-- A place for an approved article outside Linear.
-- An alert for the writing and the review. The seven alert rules of the
-  agent are full, so a wrong key of OpenRouter or Linear shows only in
-  the log.
+- A check of the article at the moment of approval. A person who edits
+  the text by hand checks it alone.
+- An alert for the writing, the review, the public pages and the look
+  at Bing. The seven alert rules of the agent are full, so a wrong key
+  of one of them shows only in the log.
+- A list of the matters that other sites show for and we do not. The
+  owner has not named those sites yet.
 
 ## Open points
 
@@ -519,6 +659,16 @@ These stay, because the parser benchmark uses them: `jev.model`, and
   can be chance.
 - The use of the statuses `Written`, `Not written` and `Expired` in
   Linear. The agent uses none of them.
+- The check `overstates_the_stage` compares an article with its paper
+  only, not with the older article or the notes of a person. So it can
+  stop an update that says that a council has decided, when only the
+  older article or the person says so. The question is a choice of the
+  owner.
+- Two pages of one council can become one matter later, when a third
+  article is on the matter of both. The new article takes the page
+  that was approved last, and the other page stays.
+- A paper that was judged before the look for the same matter went
+  live has no saved names, so it is not in the count.
 - The queue has the name `govbase-improve`, and now serves two agents.
 - A message is lost when a server is down for about 25 hours, as for
   the improve agent.
@@ -554,6 +704,8 @@ These stay, because the parser benchmark uses them: `jev.model`, and
    of the Worker, after the owner changed the address of the webhook.
 4. The removal of the content step from the pipeline. Done in the code
    on 24 December 2026, before parts 2 and 3.
+5. The same matter, the public pages and the look at Bing. Written on
+   24 December 2026. The scope is `docs/content-agent-search-scope.md`.
 
 ## Sources
 

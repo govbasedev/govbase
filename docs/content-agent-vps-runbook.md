@@ -7,14 +7,9 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 - **VPS:** a terminal on the VPS, after you log in with SSH.
 - **Browser:** a web page.
 
-**What the agent does.** It listens for events, and asks Jev about each paper. After Part 9 it also writes articles for the best papers, and puts them in Linear for you to review. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
+**What the agent does.** It listens for events, and asks Jev about each paper. After Part 9 it also writes articles for the best papers, and puts them in Linear for you to review. After Part 10 it puts each article that you approve on the site. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
 
-**Where you are.** You did Parts 2 to 6 on 24 December 2026. If Part 8 is not done yet, do Parts 8 and 9 together:
-
-1. Do Steps 9.1 and 9.2.
-2. Do Steps 8.1 and 9.3. They are one run of the wizard.
-3. Do Step 9.4. This one deploy turns on both parts.
-4. Do Steps 8.3 to 8.5, then Steps 9.5 to 9.8.
+**Where you are.** You did Parts 2 to 6 and Part 9 on 24 December 2026. Part 10 is next.
 
 ## Part 1. What makes the VPS safe
 
@@ -33,9 +28,9 @@ Part 3 and the deploy build all of this.
 | Open ports | `ufw`, the firewall, lets in SSH only. The compose file has no `ports:` line. |
 | Old software | Security updates install by themselves at 02:00 UK time. The VPS restarts at 03:30 UTC when an update needs it. A systemd unit starts the services again after each restart. |
 | Secrets on disk | Only `deploy` reads `.env`, which holds the secrets. Your admin user reads it only with `sudo`. |
-| A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 443 and 7844 to the domains in `docker/egress/allowed.list`: Jev, OpenRouter, Linear, R2, the tunnel and the metrics address of Grafana Cloud. IPv6 is off. The agent runs as the user `bun`, with no right of root. |
+| A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 443 and 7844 to the domains in `docker/egress/allowed.list`: Jev, OpenRouter, Linear, R2, Bing, the tunnel and the metrics address of Grafana Cloud. IPv6 is off. The agent runs as the user `bun`, with no right of root. |
 | A request to a council | No address of a council is in the list, so the agent cannot request one. |
-| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 10 says how to replace the secrets. |
+| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 11 says how to replace the secrets. |
 | A model that costs too much | The key of OpenRouter has a credit limit, which you set in Step 9.3. An article has at most 3 tries and 10 changes. |
 
 The times are the same on every Govbase server:
@@ -75,7 +70,7 @@ Good: it prints `{"name":"content-agent"}`. If it prints an error, make the repo
 **Words used in this section**
 - A **wizard** is a script that asks one question at a time.
 
-The deploy needs thirteen secrets. They live in the GitHub Actions settings of `content-agent`. At each deploy, GitHub Actions writes them on the VPS. A wizard asks you for each one in Part 4. It saves no value in a file.
+The deploy needs sixteen secrets. They live in the GitHub Actions settings of `content-agent`. At each deploy, GitHub Actions writes them on the VPS. A wizard asks you for each one in Part 4. It saves no value in a file.
 
 | Name | What it is | Where the wizard gets it |
 | --- | --- | --- |
@@ -92,6 +87,9 @@ The deploy needs thirteen secrets. They live in the GitHub Actions settings of `
 | `GOVBASE_LINEAR_CLIENT_ID` | The id of the Linear application `Govbase` | You paste it from Linear |
 | `GOVBASE_LINEAR_CLIENT_SECRET` | The secret of that application | You paste it from Linear |
 | `GOVBASE_LINEAR_WEBHOOK_SECRET` | The signing secret of the webhook of the team `Content` | You paste it from Linear |
+| `GOVBASE_ARTICLES_ACCESS_KEY_ID` | Key id for the bucket of the public articles | You paste it from the Cloudflare dashboard |
+| `GOVBASE_ARTICLES_SECRET_ACCESS_KEY` | The secret of that key | You paste it from the Cloudflare dashboard |
+| `GOVBASE_BING_API_KEY` | The key of Bing Webmaster Tools | You paste it from Bing Webmaster Tools |
 
 Never paste a secret into a chat.
 
@@ -223,7 +221,7 @@ Good: the line ends with `tunnelID=` and the id of `govbase-content`. If it show
    bash deploy/set-secrets.sh
    ```
 
-The wizard has ten stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
+The wizard has twelve stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
 
 | Stage | Value | What you do |
 | --- | --- | --- |
@@ -237,6 +235,8 @@ The wizard has ten stages. Each stage shows one value, where to find it, and wha
 | 8 | The OpenRouter key | Make a key with a credit limit. Paste it |
 | 9 | The Linear app | Copy the two values of the application `Govbase`. Paste them |
 | 10 | The Linear webhook secret | Copy the signing secret of the webhook. Paste it |
+| 11 | The R2 key of the articles | Make a second token in the Cloudflare dashboard. Paste two values. Step 10.5 says how |
+| 12 | The Bing key | Copy the key from Bing Webmaster Tools. Paste it. Step 10.4 says how |
 
 - When GitHub already holds a value, the wizard asks before it replaces it. Answer `n` to keep it.
 - A warning in yellow means that a stage set nothing. Do what it says.
@@ -245,7 +245,7 @@ The wizard has ten stages. Each stage shows one value, where to find it, and wha
 - The Jev stage: the wizard opens the TypeSafe site. Open the page of your API keys there.
 - The Grafana stage: make an access policy named `govbase-content-agent`, for the stack that the pipeline uses, with the scope **Write** for metrics and nothing more. Then add a token to it. The token starts with `glc_`.
 
-Good: the last screen says `GitHub holds the thirteen secrets`. Under that line it names each value that this run sent.
+Good: the last screen says `GitHub holds the sixteen secrets`. Under that line it names each value that this run sent.
 
 If it says `Not done`, it names each value that is missing, and each value that it did not replace. Fix the cause, then run the wizard again.
 
@@ -363,7 +363,7 @@ Do it when no run of the pipeline is going, so the first events come from a run 
 cd ~/govbase/apps/pipeline-workers
 bunx wrangler secret list
 ```
-Good: the list has `CONTENT_EVENT_SECRET`. The wizard of Step 4.2 put it there. If it is missing, run the wizard again and answer `y` for the event secret. Then deploy the agent again, as in "Change one secret" in Part 10.
+Good: the list has `CONTENT_EVENT_SECRET`. The wizard of Step 4.2 put it there. If it is missing, run the wizard again and answer `y` for the event secret. Then deploy the agent again, as in "Change one secret" in Part 11.
 
 ### Step 6.2. Add the notification rule for scans
 
@@ -394,7 +394,7 @@ The Worker sends an event only for a paper that the pipeline parses or scans aft
 
 1. **Browser.** Open the Cloudflare dashboard: Workers & Pages, then `govbase-pipeline-workers`, then Logs.
 
-   Good: lines that start with `Content event sent`. A line `Content event waits` with `answered 401` means that the Worker and the agent hold different secrets: do "Change one secret" in Part 10 for the event secret. A line `Content not ready` means that the Worker has no secret: do Step 6.1.
+   Good: lines that start with `Content event sent`. A line `Content event waits` with `answered 401` means that the Worker and the agent hold different secrets: do "Change one secret" in Part 11 for the event secret. A line `Content not ready` means that the Worker has no secret: do Step 6.1.
 2. **VPS**, as `deploy`, in `/opt/govbase-content`. Count the papers that the agent holds.
    ```
    docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const record = new Database("/data/content.sqlite", { readonly: true }); console.table(record.query("SELECT state, count(*) AS paper_count FROM papers GROUP BY state").all());'
@@ -434,9 +434,9 @@ Do Steps 8.1 and 8.2 in this order. A deploy with no Grafana token fails before 
    ```
 2. At stages 1 to 6, answer `n`. GitHub holds those values already.
 3. At stage 7, the wizard opens Grafana Cloud. Make an access policy named `govbase-content-agent`, for the stack that the pipeline uses. Tick the scope **Write** for metrics, and nothing more. Add a token with the same name and no expiration. Paste the token. It starts with `glc_`.
-4. At stages 8 to 10, do what Step 9.3 says. The deploy needs those values too.
+4. At stages 8 to 10, do what Step 9.3 says. At stages 11 and 12, do what Step 10.5 says. The deploy needs those values too.
 
-Good: the last screen says `GitHub holds the thirteen secrets`, and names the values that this run sent.
+Good: the last screen says `GitHub holds the sixteen secrets`, and names the values that this run sent.
 
 ### Step 8.2. Deploy
 
@@ -533,8 +533,9 @@ To change one, edit its line before the push. The name is the model id on `openr
 3. At stage 8, make a key in OpenRouter with the name `govbase-content-agent`. Give it a credit limit. The account must have credit.
 4. At stage 9, copy the Client ID and the Client secret of the application `Govbase` in Linear.
 5. At stage 10, copy the signing secret of the webhook of the team `Content`. Do not change the address of the webhook yet.
+6. At stages 11 and 12, do what Step 10.5 says.
 
-Good: the last screen says `GitHub holds the thirteen secrets`.
+Good: the last screen says `GitHub holds the sixteen secrets`.
 
 ### Step 9.4. Deploy
 
@@ -571,7 +572,7 @@ Good, in this order:
 
 | Line | Cause |
 | --- | --- |
-| `draft failed` with `openrouter: status 401` | The key of OpenRouter is wrong. Do "If a key is wrong" in Part 10, stage 8 |
+| `draft failed` with `openrouter: status 401` | The key of OpenRouter is wrong. Do "If a key is wrong" in Part 11, stage 8 |
 | `draft failed` with `openrouter: status 402` | The OpenRouter account has no credit, or the key is at its limit |
 | `draft failed` with `openrouter: status 400` | A draft model has no batch form, or its name is wrong. Change `GOVBASE_DRAFT_MODELS` |
 | `draft failed` with `wrong_number` or another check | The check stopped the text. The agent tries again after an hour, and names the fault to the model |
@@ -604,7 +605,137 @@ Good: the dashboard **Govbase content models** shows one table. It is empty unti
 
 With three articles in a day, wait some weeks before you choose a model from it.
 
-## Part 10. Later work
+## Part 10. Put the articles on the site
+
+**Words used in this section**
+- A **bucket** is a folder for files at Cloudflare R2.
+- A **sitemap** is a file that lists our pages for a search engine.
+- **Bing Webmaster Tools** is the free tool in which Bing shows how people find a site. Copilot finds its sources with Bing.
+- The **place** of a page is where it stands in the results of a search. Place 1 is the top.
+
+Do the steps in this order. The site goes first, so that Bing can check it. The agent goes last, because its deploy needs the three new secrets.
+
+**Before you start.** Each article that has the status `Approved` in Linear goes public about a minute after Step 10.7. If you do not want one of them on the site, set it to `Rejected` before that step.
+
+### Step 10.1. Make the bucket
+
+**Mac.**
+```
+cd ~/govbase/apps/pipeline-workers
+bunx wrangler r2 bucket create govbase-articles --jurisdiction eu
+bunx wrangler r2 bucket list --jurisdiction eu
+```
+Good: the list has `govbase` and `govbase-articles`. Keep `--jurisdiction eu`: it keeps the files in the EU, and nobody can change it later.
+
+### Step 10.2. Give GitHub a key that deploys the site
+
+The site is a Worker, as `pipeline-workers` is. GitHub needs a Cloudflare token to deploy it.
+
+1. **Browser.** Open the Cloudflare dashboard, then **Manage account**, then **Account API tokens**, then **Create Token**. Choose the template **Edit Cloudflare Workers**. Remove the two lines **Workers KV Storage** and **Workers R2 Storage**: with them the token could change every file of the pipeline. Choose your account, and the zone `govbase.co.uk` only. Give it the name `govbase-site-deploy`. Create it and copy it.
+2. **Mac.** This command asks for the token. Paste it there.
+   ```
+   gh secret set CLOUDFLARE_API_TOKEN --repo govbasedev/site
+   ```
+
+Good: it prints `Set Actions secret CLOUDFLARE_API_TOKEN for govbasedev/site`.
+
+### Step 10.3. Deploy the site
+
+1. **Browser.** In the Cloudflare dashboard, open the zone `govbase.co.uk`, then **DNS**. Look for a record with the name `govbase.co.uk` itself and the type `A`, `AAAA` or `CNAME`. The deploy puts its own record there, and can replace an old one without a question. If there is one, stop and check that nothing uses it. Records of other types, such as `MX` and `TXT`, can stay.
+2. **Mac.** Bring the list of packages up to date. The site has new packages, and its deploy fails without this.
+   ```
+   cd ~/govbase/apps/site
+   bun install
+   make check
+   ```
+3. **Mac.** Commit the change, with `bun.lock`, and push it to `main` of `site`.
+4. **Browser.** Open the Actions tab of `govbasedev/site`. Wait for the `deploy` run.
+5. **Browser.** Open `https://govbase.co.uk/governments/`.
+
+Good: the run is green, and the page says "There are no articles yet". The address `https://govbase.co.uk/` still shows the 404 page.
+
+If the deploy fails with an error about permission, the token of Step 10.2 needs one more right. Cloudflare does not say which rights are the least. Copy the error line into Claude Code.
+
+### Step 10.4. Add the site to Bing
+
+1. **Browser.** Open `https://www.bing.com/webmasters`. Sign in with a Microsoft account.
+2. Add the site `https://govbase.co.uk`. Bing asks you to prove that you own it. Choose the way with a DNS record, and add the record that Bing shows in the Cloudflare dashboard, under **DNS**, with the proxy off. Then click **Verify**.
+3. Open **Sitemaps**. Submit `https://govbase.co.uk/sitemap.xml`.
+4. Open **Settings**, then **API access**. Accept the terms if Bing asks. Open **API Key**, and click **Generate API Key**.
+
+Good: the site is in the list with no request to verify it, and the page shows a key. Leave the page open for the next step.
+
+The help pages of Bing could not be read when this guide was written. So the words on the screen can differ in points 2 and 3.
+
+### Step 10.5. Set the three new secrets
+
+1. **Mac.**
+   ```
+   cd ~/govbase/apps/content-agent
+   bash deploy/set-secrets.sh
+   ```
+2. Answer `n` at stages 1 to 10. GitHub holds those values already.
+3. At stage 11, make a new R2 token with the name `govbase-articles`. Choose **Object Read & Write**, and **Apply to specific buckets only** with the bucket `govbase-articles` and no other. Paste the two values under **S3 clients**.
+4. At stage 12, paste the key of Bing.
+
+Good: the last screen says `GitHub holds the sixteen secrets`.
+
+### Step 10.6. Choose what goes public
+
+**Browser.** Open the team `Content` in Linear. Read each issue with the status `Approved`. Leave it if it can go public. Set `Rejected` if not.
+
+### Step 10.7. Deploy the agent
+
+1. **Mac.** Push the commit to `main` of `content-agent`.
+2. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Wait for the `deploy` run.
+
+Good: the run is green. If it stops with a name and `is not set`, do Step 10.5, then click **Re-run all jobs**.
+
+### Step 10.8. Check the first page
+
+**VPS**, as `deploy`, in `/opt/govbase-content`.
+```
+docker compose exec content sh -c 'grep -E "article published|article taken down|has no text|page|matter read|Bing|tick failed" /data/content-agent.log | tail -n 20'
+```
+Good: one line `article published` for each approved article, then one line `pages saved`. With no approved article there are no such lines yet.
+
+**Browser.** Open `https://govbase.co.uk/governments/` after 5 minutes. Open an article, and check its link to the paper.
+
+| Line | Cause |
+| --- | --- |
+| `pages not saved, a later try comes` with `AccessDenied` | The R2 key is wrong, or it is for another bucket. Do "If a key is wrong" in Part 11, stage 11. The agent tries again each 15 minutes |
+| `pages not saved, a later try comes` with `NoSuchBucket` | Do Step 10.1 |
+| `approved article has no text` | The issue has no title or no text, so it gets no page. Write them, set `Waiting`, then `Approved` |
+| `later approval holds the page` | No fault. Another article on the same matter was approved after this one, so the page shows that one |
+| `look at Bing failed` with `bing: status` and a number | The key of Bing is wrong, or the site is not verified. Do Step 10.4, then stage 12. The agent looks again a day later |
+| `draft failed` with `jev: no answer on an article of the same matter` | Jev did not answer. The agent tries again after an hour |
+
+### Step 10.9. Change or remove a public article
+
+**Browser.** In Linear, on the issue of the article:
+
+| You | What happens |
+| --- | --- |
+| set `Waiting` | The review opens again. The site keeps the old text until you set `Approved` |
+| set `Rejected` | The page goes off the site. If the article was an update of an older one, the older one comes back |
+| set `Approved` on a rejected article, in 30 days | The page is public again |
+| edit the text and leave it `Approved` | Nothing. Set `Waiting`, then `Approved` |
+
+A reader can see an old page for 5 minutes more, because the browser keeps it for that time.
+
+Once a week the agent can add a comment that proposes a change of one page. To use it, set `Waiting` on or before the day that the comment names, 14 days later. To leave the page as it is, do nothing.
+
+### Step 10.10. See how the pages do
+
+**VPS**, as `deploy`, in `/opt/govbase-content`. This shows the views, the clicks and the place of each page in Bing in the last 28 days:
+```
+docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const record = new Database("/data/content.sqlite", { readonly: true }); console.table(record.query("SELECT page_key, sum(view_count) AS views, sum(click_count) AS clicks, round(sum(view_position * view_count) / max(1, sum(view_count)), 1) AS place FROM page_results WHERE day >= date(\"now\", \"-28 days\") GROUP BY page_key ORDER BY views DESC").all());'
+```
+The table is empty until Bing has shown a page. That can take some weeks.
+
+**Browser.** For Copilot, open Bing Webmaster Tools, then **AI Performance**. It shows how often Copilot names our pages, and which pages. Bing gives these numbers to a person only, so the agent cannot read them.
+
+## Part 11. Later work
 
 ### Change a model
 
@@ -636,7 +767,7 @@ docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const
 
 The log shows `paper try failed` with a reason. For R2 the reason has an error code, such as `AccessDenied`. The agent tries a paper 5 times, 60 minutes apart. After that the paper is `failed`, and only a new parse or scan brings it back. So fix a wrong key within 4 hours.
 
-1. **Mac.** Run the wizard of Step 4.2. Answer `y` only at the stage of that key: stage 5 for R2, stage 6 for Jev, stage 7 for Grafana, stage 8 for OpenRouter, stages 9 and 10 for Linear.
+1. **Mac.** Run the wizard of Step 4.2. Answer `y` only at the stage of that key: stage 5 for R2, stage 6 for Jev, stage 7 for Grafana, stage 8 for OpenRouter, stages 9 and 10 for Linear, stage 11 for the bucket of the articles, stage 12 for Bing.
 2. **Browser.** In the Actions tab, open the newest `deploy` run on `main`. Click **Re-run all jobs**.
 
 ### Roll back
@@ -665,9 +796,9 @@ Do this if your OVH account or a backup may be exposed.
    cloudflared tunnel route dns --overwrite-dns govbase-content content.govbase.co.uk
    ```
    Good: `cloudflared tunnel list` shows one row named `govbase-content`, with a new id. From the first command until the deploy of step 4, no event reaches the agent.
-3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key. At stage 7, make a new Grafana token. At stage 8, make a new OpenRouter key. At stages 9 and 10, make a new client secret and a new signing secret in Linear.
+3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key. At stage 7, make a new Grafana token. At stage 8, make a new OpenRouter key. At stages 9 and 10, make a new client secret and a new signing secret in Linear. At stage 11, make a new R2 token for `govbase-articles`. At stage 12, make a new key in Bing Webmaster Tools.
 4. **Browser.** Deploy at once: in the Actions tab, open the newest `deploy` run on `main`, and click **Re-run all jobs**.
-5. **Browser.** When the deploy is green, delete the old R2 token in the Cloudflare dashboard, the old Jev key in your TypeSafe account, the old token of the access policy `govbase-content-agent` in Grafana Cloud, and the old key in OpenRouter.
+5. **Browser.** When the deploy is green, delete the two old R2 tokens in the Cloudflare dashboard, the old Jev key in your TypeSafe account, the old token of the access policy `govbase-content-agent` in Grafana Cloud, and the old key in OpenRouter. In Bing Webmaster Tools, look at **API access**. If the old key is still there, delete it.
 
 ### Change the update time or the restart time
 
