@@ -408,6 +408,12 @@ whether the article:
 The first two answers stop a text at 50, and the last one at 30. These
 are first values. The results of real articles can show better ones.
 
+When one of the first two answers stops a text, Jev gets one more
+request, with the same question for each sentence. So the reason names
+the sentence that most likely failed, and three at most. A reason about
+a private person names no sentence, so that the name does not go to
+Linear.
+
 A text that fails a check counts as a failed request. The next request
 names the fault, so the model can do better. When Jev does not answer,
 the same text is checked again an hour later, for about a day.
@@ -451,10 +457,11 @@ with it.
 | sets `On dev`                     | saves the text of that moment, and shows it on the test site only |
 | sets `Approved`                   | saves the decision and the text of that moment, and shows it on both sites |
 | sets `Rejected`                   | saves the decision and the text of that moment, and takes it off both sites |
-| edits the description by hand     | nothing. The next change starts from the edited text  |
+| edits the description by hand     | nothing. The next change starts from the edited text, but a rewrite does not |
 
 **A change.** The live call holds the text of the part, the article as
-it is in Linear now, and all new comments of the issue.
+it is in Linear now, and all new comments of the issue. A rewrite is
+the exception, see below.
 
 - The same checks run on the reply. The comments count as the paper
   too, so a person can add a fact.
@@ -462,8 +469,13 @@ it is in Linear now, and all new comments of the issue.
   comment that lists only the sentences that changed. So a person does
   not read the whole article again.
 - A comment can ask for a rewrite of the whole report. The model then
-  writes every sentence again in the editorial style, and is told to
-  keep every fact. The comment of the agent gives no list then. It asks
+  writes a new article in the editorial style. By decision of the
+  owner, its source is the markdown of the paper, and not the old
+  article. The model and the checks get the part of the paper, the
+  older report when there is one, and all comments of the issue. They
+  do not get the old article. So an error of the old article cannot
+  stay, and an edit by hand is lost: a fact that must stay goes in a
+  comment. The comment of the agent gives no list then. It asks
   the person to read the whole text, and names each number that the old
   text had and the new text does not have.
 - When a check fails, the article stays, and the comment says why. The
