@@ -290,8 +290,14 @@ batch for each draft model, because a batch has one model only. So a
 round of a test sends two batches.
 
 - One request for each picked part. It holds the house style and the
-  writer's instructions, the facts of the paper, and the text of the
-  part with no image line.
+  writer's instructions, today's date, the facts of the paper, and the
+  text of the part with no image line.
+- Most papers are written before their meeting, so the meeting can be
+  over when the model writes. So the instructions say how to write
+  about a past date: a planned thing "was due to" happen, and the
+  article says once that the paper does not give the result of the
+  meeting. An edit and a final draft have the same rules, with the
+  date of their own day. No check looks for a wrong tense.
 - The reply is plain markdown: the headline as the first line, then
   the body.
 - The model is the draft model of the article. It must have a batch
