@@ -7,7 +7,14 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 - **VPS:** a terminal on the VPS, after you log in with SSH.
 - **Browser:** a web page.
 
-**What the agent does today.** It listens for events, and asks Jev about each paper. It writes no article. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part. The owner did Parts 2 to 6 on 24 December 2026. Part 8, the metrics, came after that day and is still to do.
+**What the agent does.** It listens for events, and asks Jev about each paper. After Part 9 it also writes articles for the best papers, and puts them in Linear for you to review. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
+
+**Where you are.** You did Parts 2 to 6 on 24 December 2026. If Part 8 is not done yet, do Parts 8 and 9 together:
+
+1. Do Steps 9.1 and 9.2.
+2. Do Steps 8.1 and 9.3. They are one run of the wizard.
+3. Do Step 9.4. This one deploy turns on both parts.
+4. Do Steps 8.3 to 8.5, then Steps 9.5 to 9.8.
 
 ## Part 1. What makes the VPS safe
 
@@ -26,9 +33,10 @@ Part 3 and the deploy build all of this.
 | Open ports | `ufw`, the firewall, lets in SSH only. The compose file has no `ports:` line. |
 | Old software | Security updates install by themselves at 02:00 UK time. The VPS restarts at 03:30 UTC when an update needs it. A systemd unit starts the services again after each restart. |
 | Secrets on disk | Only `deploy` reads `.env`, which holds the secrets. Your admin user reads it only with `sudo`. |
-| A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 443 and 7844 to the domains in `docker/egress/allowed.list`: Jev, R2, the tunnel and the metrics address of Grafana Cloud. IPv6 is off. The agent runs as the user `bun`, with no right of root. |
+| A hacked container | The egress filter drops all traffic that leaves, except DNS and ports 443 and 7844 to the domains in `docker/egress/allowed.list`: Jev, OpenRouter, Linear, R2, the tunnel and the metrics address of Grafana Cloud. IPv6 is off. The agent runs as the user `bun`, with no right of root. |
 | A request to a council | No address of a council is in the list, so the agent cannot request one. |
-| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 9 says how to replace the secrets. |
+| A leaked backup | OVH can back up the whole disk, with the secret file. Two-step login protects the account. Part 10 says how to replace the secrets. |
+| A model that costs too much | The key of OpenRouter has a credit limit, which you set in Step 9.3. An article has at most 3 tries and 10 changes. |
 
 The times are the same on every Govbase server:
 
@@ -67,7 +75,7 @@ Good: it prints `{"name":"content-agent"}`. If it prints an error, make the repo
 **Words used in this section**
 - A **wizard** is a script that asks one question at a time.
 
-The deploy needs nine secrets. They live in the GitHub Actions settings of `content-agent`. At each deploy, GitHub Actions writes them on the VPS. A wizard asks you for each one in Part 4. It saves no value in a file.
+The deploy needs thirteen secrets. They live in the GitHub Actions settings of `content-agent`. At each deploy, GitHub Actions writes them on the VPS. A wizard asks you for each one in Part 4. It saves no value in a file.
 
 | Name | What it is | Where the wizard gets it |
 | --- | --- | --- |
@@ -80,6 +88,10 @@ The deploy needs nine secrets. They live in the GitHub Actions settings of `cont
 | `GOVBASE_R2_SECRET_ACCESS_KEY` | R2 secret, read only | You paste it from the Cloudflare dashboard |
 | `GOVBASE_JEV_API_KEY` | The key of Jev | You paste it from your TypeSafe account |
 | `GOVBASE_GRAFANA_API_TOKEN` | The token that sends the metrics | You paste it from Grafana Cloud |
+| `GOVBASE_OPENROUTER_API_KEY` | The key of OpenRouter, for the models that write | You paste it from your OpenRouter account |
+| `GOVBASE_LINEAR_CLIENT_ID` | The id of the Linear application `Govbase` | You paste it from Linear |
+| `GOVBASE_LINEAR_CLIENT_SECRET` | The secret of that application | You paste it from Linear |
+| `GOVBASE_LINEAR_WEBHOOK_SECRET` | The signing secret of the webhook of the team `Content` | You paste it from Linear |
 
 Never paste a secret into a chat.
 
@@ -211,7 +223,7 @@ Good: the line ends with `tunnelID=` and the id of `govbase-content`. If it show
    bash deploy/set-secrets.sh
    ```
 
-The wizard has seven stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
+The wizard has ten stages. Each stage shows one value, where to find it, and what to click. It opens the right web page for you. A pasted secret does not show on the screen.
 
 | Stage | Value | What you do |
 | --- | --- | --- |
@@ -222,15 +234,18 @@ The wizard has seven stages. Each stage shows one value, where to find it, and w
 | 5 | The R2 key | Make a token in the Cloudflare dashboard. Paste two values |
 | 6 | The Jev key | Copy the key from your TypeSafe account. Paste it |
 | 7 | The Grafana token | Make an access policy token in Grafana Cloud. Paste it |
+| 8 | The OpenRouter key | Make a key with a credit limit. Paste it |
+| 9 | The Linear app | Copy the two values of the application `Govbase`. Paste them |
+| 10 | The Linear webhook secret | Copy the signing secret of the webhook. Paste it |
 
 - When GitHub already holds a value, the wizard asks before it replaces it. Answer `n` to keep it.
 - A warning in yellow means that a stage set nothing. Do what it says.
 - You can stop with Ctrl-C, and run it again later.
 - The R2 stage: make the token for the bucket `govbase` (EU) only, with **Apply to specific buckets only** and **Object Read only**. Paste the two values under **S3 clients**, not **Token value**. The wizard refuses a value with the wrong length.
-- The Jev stage: the wizard opens the TypeSafe site. Open the page of your API keys there. The key that the content step of the pipeline used works too.
+- The Jev stage: the wizard opens the TypeSafe site. Open the page of your API keys there.
 - The Grafana stage: make an access policy named `govbase-content-agent`, for the stack that the pipeline uses, with the scope **Write** for metrics and nothing more. Then add a token to it. The token starts with `glc_`.
 
-Good: the last screen says `GitHub holds the nine secrets`. Under that line it names each value that this run sent.
+Good: the last screen says `GitHub holds the thirteen secrets`. Under that line it names each value that this run sent.
 
 If it says `Not done`, it names each value that is missing, and each value that it did not replace. Fix the cause, then run the wizard again.
 
@@ -348,7 +363,7 @@ Do it when no run of the pipeline is going, so the first events come from a run 
 cd ~/govbase/apps/pipeline-workers
 bunx wrangler secret list
 ```
-Good: the list has `CONTENT_EVENT_SECRET`. The wizard of Step 4.2 put it there. If it is missing, run the wizard again and answer `y` for the event secret. Then deploy the agent again, as in "Change one secret" in Part 9.
+Good: the list has `CONTENT_EVENT_SECRET`. The wizard of Step 4.2 put it there. If it is missing, run the wizard again and answer `y` for the event secret. Then deploy the agent again, as in "Change one secret" in Part 10.
 
 ### Step 6.2. Add the notification rule for scans
 
@@ -379,7 +394,7 @@ The Worker sends an event only for a paper that the pipeline parses or scans aft
 
 1. **Browser.** Open the Cloudflare dashboard: Workers & Pages, then `govbase-pipeline-workers`, then Logs.
 
-   Good: lines that start with `Content event sent`. A line `Content event waits` with `answered 401` means that the Worker and the agent hold different secrets: do "Change one secret" in Part 9 for the event secret. A line `Content not ready` means that the Worker has no secret: do Step 6.1.
+   Good: lines that start with `Content event sent`. A line `Content event waits` with `answered 401` means that the Worker and the agent hold different secrets: do "Change one secret" in Part 10 for the event secret. A line `Content not ready` means that the Worker has no secret: do Step 6.1.
 2. **VPS**, as `deploy`, in `/opt/govbase-content`. Count the papers that the agent holds.
    ```
    docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const record = new Database("/data/content.sqlite", { readonly: true }); console.table(record.query("SELECT state, count(*) AS paper_count FROM papers GROUP BY state").all());'
@@ -419,8 +434,9 @@ Do Steps 8.1 and 8.2 in this order. A deploy with no Grafana token fails before 
    ```
 2. At stages 1 to 6, answer `n`. GitHub holds those values already.
 3. At stage 7, the wizard opens Grafana Cloud. Make an access policy named `govbase-content-agent`, for the stack that the pipeline uses. Tick the scope **Write** for metrics, and nothing more. Add a token with the same name and no expiration. Paste the token. It starts with `glc_`.
+4. At stages 8 to 10, do what Step 9.3 says. The deploy needs those values too.
 
-Good: the last screen says `GitHub holds the nine secrets`, and `This run sent: GOVBASE_GRAFANA_API_TOKEN.`
+Good: the last screen says `GitHub holds the thirteen secrets`, and names the values that this run sent.
 
 ### Step 8.2. Deploy
 
@@ -478,7 +494,122 @@ Good: the group `govbase-content-agent` shows seven rules, and each has the stat
 | Many events of the content agent have no good signature | More than 10 in 15 minutes. The Worker and the agent may hold different event secrets |
 | The content agent refuses the body of events | A signed event had wrong fields, or a body was over 64 KiB |
 
-## Part 9. Later work
+## Part 9. Turn on the writing
+
+**Words used in this section**
+- A **round** is one pick of the best papers, at most three, with one article for each.
+- A **stage** is one kind of writing: the first draft, an edit, or the final draft.
+- A **webhook** is a request that Linear sends to the agent when something changes.
+- **OpenRouter** is a service that gives one API for the models of many makers.
+
+Do the steps in this order. A deploy without the four new secrets fails before it changes the VPS, and the old agent keeps running.
+
+The first round starts about a minute after the deploy, when two things are true: no paper waits for Jev, and no event came for 30 minutes. It picks from all papers that are judged at that time.
+
+### Step 9.1. Add the status `Final draft` in Linear
+
+**Browser.** Open Linear, then **Settings**, then the team **Content**, then **Issue statuses**. Add a status under **Started** with the name `Final draft`. Write the name exactly like this.
+
+Good: the team has the statuses `Waiting`, `Final draft`, `Approved` and `Rejected`. The agent makes no issue when one of them is missing.
+
+### Step 9.2. Check the models
+
+`apps/content-agent/deploy/settings.list` names the models. Each stage has two, with a comma between them:
+```
+GOVBASE_DRAFT_MODELS=google/gemini-4-neon,openai/gpt-6.2-sol
+GOVBASE_EDIT_MODELS=google/gemini-4-neon,openai/gpt-6.2-sol
+GOVBASE_FINAL_MODELS=google/gemini-4-neon,openai/gpt-6.2-sol
+```
+To change one, edit its line before the push. The name is the model id on `openrouter.ai/models`. A draft model must have a batch form at OpenRouter. One model means no test for that stage. Three models are refused.
+
+### Step 9.3. Set the four new secrets
+
+1. **Mac.**
+   ```
+   cd ~/govbase/apps/content-agent
+   bash deploy/set-secrets.sh
+   ```
+2. Answer `n` at each stage whose value GitHub holds already.
+3. At stage 8, make a key in OpenRouter with the name `govbase-content-agent`. Give it a credit limit. The account must have credit.
+4. At stage 9, copy the Client ID and the Client secret of the application `Govbase` in Linear.
+5. At stage 10, copy the signing secret of the webhook of the team `Content`. Do not change the address of the webhook yet.
+
+Good: the last screen says `GitHub holds the thirteen secrets`.
+
+### Step 9.4. Deploy
+
+1. **Mac.** Push the commit with the writing to `main` of `content-agent`.
+2. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Wait for the `deploy` run.
+
+Good: the run is green.
+
+### Step 9.5. Move the webhook of Linear
+
+1. **Browser.** Open Linear, then **Settings**, then **API**, then the webhook of the team `Content`. Change its address to:
+   ```
+   https://content.govbase.co.uk/linear
+   ```
+   Keep the events **Issues** and **Comments**. The signing secret stays the same.
+2. **Mac.** Check that the path answers.
+   ```
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' https://content.govbase.co.uk/linear
+   ```
+   Good: `401`, because this request has no signature.
+
+If you forget this step, the agent still works, but it answers a comment only at its next look, at most 15 minutes later.
+
+### Step 9.6. Watch the first round
+
+**VPS**, as `deploy`, in `/opt/govbase-content`.
+```
+docker compose exec content sh -c 'grep -E "round|batch|draft|issue|writer step|Linear" /data/content-agent.log | tail -n 20'
+```
+Good, in this order:
+- `round started` with an `articleCount` from 1 to 3.
+- `batch sent`, one line for each model.
+- `draft written`, then `issue made`, one for each article. A batch can take up to 24 hours.
+
+| Line | Cause |
+| --- | --- |
+| `draft failed` with `openrouter: status 401` | The key of OpenRouter is wrong. Do "If a key is wrong" in Part 10, stage 8 |
+| `draft failed` with `openrouter: status 402` | The OpenRouter account has no credit, or the key is at its limit |
+| `draft failed` with `openrouter: status 400` | A draft model has no batch form, or its name is wrong. Change `GOVBASE_DRAFT_MODELS` |
+| `draft failed` with `wrong_number` or another check | The check stopped the text. The agent tries again after an hour, and names the fault to the model |
+| `draft not checked, a later check comes` | Jev did not answer. The agent checks the same text again after an hour, and buys no new text |
+| `writer step failed` with `linear sign-in: status 400` or `401` | The client id or the client secret is wrong. Stage 9 |
+| `writer step failed` with `linear: the team has no Final draft` | Do Step 9.1 |
+| `look at Linear failed` | The agent cannot read its issues, so it sees no comment and no status. The reason is on the line |
+| `Linear message refused` after a comment | The signing secret is wrong. Stage 10 |
+
+A failed draft has three tries, an hour apart. So fix a wrong key within two hours of the first `draft failed` line. After the last try the article is `failed`, and its paper is not picked again.
+
+### Step 9.7. Review an article
+
+**Browser.** Open the team `Content` in Linear. Each article is one issue with the label `Article`.
+
+| You | The agent |
+| --- | --- |
+| write a comment | changes the article, and lists only the changed sentences in a comment |
+| set `Final draft` | writes the last version, and sets `Waiting` again |
+| set `Approved` or `Rejected` | saves your decision |
+| edit the text yourself | nothing. The next change starts from your text |
+
+You do not need a final draft. Set `Approved` when the first draft is good.
+
+### Step 9.8. Import the dashboard of the models
+
+**Browser.** Open Grafana, then **Dashboards**, then **New**, then **Import**. Upload `apps/content-agent/grafana/dashboards/content-models.json`. Choose the folder **Govbase**.
+
+Good: the dashboard **Govbase content models** shows one table. It is empty until the first article is in Linear. Each row is one stage and one model: how many articles, approved, rejected, changes asked for, and failed checks.
+
+With three articles in a day, wait some weeks before you choose a model from it.
+
+## Part 10. Later work
+
+### Change a model
+
+1. **Mac.** Edit the line of the stage in `apps/content-agent/deploy/settings.list`. Commit it and push it to `main`.
+2. An article that was picked before keeps its old models. The old model stays in the table of the dashboard.
 
 ### Look at the news values
 
@@ -505,7 +636,7 @@ docker compose exec content bun -e 'import { Database } from "bun:sqlite"; const
 
 The log shows `paper try failed` with a reason. For R2 the reason has an error code, such as `AccessDenied`. The agent tries a paper 5 times, 60 minutes apart. After that the paper is `failed`, and only a new parse or scan brings it back. So fix a wrong key within 4 hours.
 
-1. **Mac.** Run the wizard of Step 4.2. Answer `y` only at the stage of that key: stage 5 for R2, stage 6 for Jev, stage 7 for Grafana.
+1. **Mac.** Run the wizard of Step 4.2. Answer `y` only at the stage of that key: stage 5 for R2, stage 6 for Jev, stage 7 for Grafana, stage 8 for OpenRouter, stages 9 and 10 for Linear.
 2. **Browser.** In the Actions tab, open the newest `deploy` run on `main`. Click **Re-run all jobs**.
 
 ### Roll back
@@ -534,9 +665,9 @@ Do this if your OVH account or a backup may be exposed.
    cloudflared tunnel route dns --overwrite-dns govbase-content content.govbase.co.uk
    ```
    Good: `cloudflared tunnel list` shows one row named `govbase-content`, with a new id. From the first command until the deploy of step 4, no event reaches the agent.
-3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key. At stage 7, make a new Grafana token.
+3. **Mac.** Run the wizard of Step 4.2. Answer `y` at each stage. At stage 5, make a new R2 token. At stage 6, make a new Jev key. At stage 7, make a new Grafana token. At stage 8, make a new OpenRouter key. At stages 9 and 10, make a new client secret and a new signing secret in Linear.
 4. **Browser.** Deploy at once: in the Actions tab, open the newest `deploy` run on `main`, and click **Re-run all jobs**.
-5. **Browser.** When the deploy is green, delete the old R2 token in the Cloudflare dashboard, the old Jev key in your TypeSafe account, and the old token of the access policy `govbase-content-agent` in Grafana Cloud.
+5. **Browser.** When the deploy is green, delete the old R2 token in the Cloudflare dashboard, the old Jev key in your TypeSafe account, the old token of the access policy `govbase-content-agent` in Grafana Cloud, and the old key in OpenRouter.
 
 ### Change the update time or the restart time
 
