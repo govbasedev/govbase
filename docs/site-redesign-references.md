@@ -1,8 +1,8 @@
 # References for the redesign of the site
 
 Status: started on 25 December 2026. Nothing here is built. The owner
-chose the reference. Each idea for Govbase is only an idea until the
-owner says yes.
+chose reference 1 and made the decisions below. Each idea for a block
+of the page is only an idea until the owner says yes.
 
 This file holds the pages that we look at when we redesign
 `apps/site`. Use a reference for its order, its spacing and its ideas.
@@ -18,7 +18,27 @@ To add a reference, add a part with the same sections as reference 1.
 - **Main button:** the one action the page wants from the visitor.
 - **MCP:** Model Context Protocol. A standard way for an AI agent to
   call tools on a server.
+- **Mobbin:** a library of screens from real apps and websites. Its own
+  MCP server lets Claude Code search it.
+- **SEO:** search engine optimisation. Work that helps people find our
+  pages in a search engine.
+- **Waiting list:** a list of email addresses of people who want the
+  product when it is ready.
 - **px:** pixel, the unit of size on a screen.
+
+## Decisions of the owner
+
+Made on 25 December 2026.
+
+| Subject | Decision |
+| --- | --- |
+| What we sell | The MCP server. The landing page sells only this |
+| The job of the articles | SEO. They bring people to the site from search engines |
+| The main button | It takes an email address for the waiting list |
+| Where the design comes from | Mobbin. We search it through its MCP server and define our design from what we find |
+| The order of the landing page | The owner likes how the MCP page of Mobbin puts the most important things first. It is reference 1 |
+| The article pages | They get a new look too. We find a design on Mobbin that is good for reading. It can differ from the landing page |
+| The colours, the fonts, and the light or dark look | They come from the design that we define with Mobbin. Nothing of the design of the site today stays |
 
 ## Reference 1: the MCP page of Mobbin
 
@@ -105,8 +125,6 @@ an MCP server too, so the job of the page is close to ours.
   laptop. Ours can be half of that.
 - Some cards are empty for about a second before their pictures come.
   Ours must show the content at once.
-- It has a light look only. Our site follows the light or dark setting
-  of the system.
 - It uses 53 images and a video. Ours must stay fast.
 
 ## Ideas for the landing page of Govbase
@@ -115,49 +133,43 @@ These are ideas, not decisions.
 
 | Block | Idea for Govbase | What it needs |
 | --- | --- | --- |
-| Hero | One title on what councils are about to decide, and one main button | The choice in question 1 below |
-| Video | An AI agent that reads a council paper through our MCP server, or a still picture of an article | A recording or a picture |
+| Hero | One title on what an AI agent can do with council papers through our MCP server, and the waiting list button | A form that takes an email address |
+| Video | An AI agent that reads a council paper through our MCP server | A recording |
 | Problem | Council papers are long, and they are spread over many sites | Nothing |
-| What is inside | 3 topics, each with a real paper or article | Approved articles, or papers we can show |
+| What is inside | 3 topics on what the MCP server gives an agent, each with a real paper | Papers we can show |
 | Example questions | Questions that the tools of today can answer, such as "List the papers of the next meeting of my council" | A test of each question on the server |
 | Customer quote | Leave it out until a real person gives us one | A real quote, and a yes from the person |
 | When to use it | From the paper, to the text, to an answer with a link to the source | A diagram |
-| Set up | One tile for each AI tool that can connect | A live MCP server |
+| Set up | One tile for each AI tool that can connect | A live MCP server. Leave the block out until then |
 | Questions and answers | What Govbase is, where the papers come from, what it costs | Answers from the owner |
-| Last call | The same main button as the hero | Nothing |
+| Last call | The same waiting list button as the hero | The same form |
 
 A number on the page, such as how many councils or papers we hold, must
 come from the live database on the day we write it.
 
 ## What must change before we build it
 
-`apps/site/AGENTS.md` has rules that stop a page like this today. The
-owner must change each one first.
+`apps/site/AGENTS.md` has rules that go against the decisions above.
+Change each one in the same piece of work as the page that needs it.
 
 | Rule today | Why it matters here |
 | --- | --- |
 | There is no page at `/`, and none may be added | A landing page lives at `/` |
 | The address of every page with content starts with `/articles/` | A landing page does not |
-| The design is Starlight's, with no custom styling | This layout needs its own styles. Starlight is the template of the site |
+| The design is Starlight's, with no custom styling | The new design needs its own styles. Starlight is the template of the site |
 | The header has one link, "Articles" | A main button in the header is a second link |
 | Our only browser script sets the light or dark look | A header button that comes in late, and copy buttons, need a script |
+| The site never writes to a bucket, and it holds no key | The waiting list must keep each email address in a safe place |
 
 The README and the tests of the site name some of these rules too.
 Change them in the same piece of work.
 
 The MCP server is not live yet. `docs/mcp-server-spec.md` has the work
-that is left. So a button to connect to it has nowhere to go today.
+that is left. This is why the main button is for the waiting list.
 
-## Questions for the owner
-
-1. What does the landing page sell: the articles, the MCP server, or
-   both?
-2. What is the one main button? While the server is not live, it could
-   open the articles or take an email address for a waiting list.
-3. Do we keep the light and dark looks, or have a light look only?
-4. Do the article pages get the new look too, or only the landing page?
-5. Do we keep the orange of the icon, `#FF412C`, as the one colour on a
-   black and white page?
+An email address is personal data. So the form must link to a short
+privacy page. That page says why we keep the address, and how a person
+can leave the list.
 
 ## When we start
 
