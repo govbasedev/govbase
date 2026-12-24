@@ -461,7 +461,14 @@ it is in Linear now, and all new comments of the issue.
 - When the checks pass, the agent replaces the article and adds a
   comment that lists only the sentences that changed. So a person does
   not read the whole article again.
-- When a check fails, the article stays, and the comment says why.
+- A comment can ask for a rewrite of the whole report. The model then
+  writes every sentence again in the editorial style, and is told to
+  keep every fact. The comment of the agent gives no list then. It asks
+  the person to read the whole text, and names each number that the old
+  text had and the new text does not have.
+- When a check fails, the article stays, and the comment says why. The
+  same is true for a reply that is cut off, such as at the limit of
+  tokens. The hidden thinking of the model counts in that limit.
 - When the issue changed while the model wrote, the agent drops the
   new version and starts again from the issue as it is now. It reads
   the issue just before and just after it writes the text. When a
