@@ -91,7 +91,7 @@ The deploy reads twelve secrets from the GitHub Actions settings of `pipeline`. 
 | `GOVBASE_RELAY_TOKEN` | The token of the relay | You paste it from the relay server |
 | `GOVBASE_BROWSER_TOKEN` | The token of the browser service | You paste it from the browser server |
 | `GOVBASE_D1_API_TOKEN` | The token of the database | You paste it from Cloudflare |
-| `GOVBASE_GRAFANA_API_TOKEN` | The token that sends metrics | You paste it from Grafana Cloud |
+| `GOVBASE_GRAFANA_API_TOKEN` | The token that sends metrics, traces and logs. Its access policy needs `metrics:write`, `traces:write` and `logs:write` | You paste it from Grafana Cloud |
 | `GOVBASE_R2_ACCESS_KEY_ID` | The id of the new R2 key | You paste it from Cloudflare |
 | `GOVBASE_R2_SECRET_ACCESS_KEY` | The secret of the new R2 key | You paste it from Cloudflare |
 | `GOVBASE_HEARTBEAT_URL` | The heartbeat address. You can leave it out | You paste it from UptimeRobot |
