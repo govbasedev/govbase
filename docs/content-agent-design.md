@@ -3,11 +3,11 @@
 Status: the owner agreed this baseline on 2026-12-23. The owner wants
 to start from it and then change it step by step. The first part is
 written in `apps/content-agent`: the listener, the record, the judge,
-the Docker image, the deploy and the wizard that sets the secrets. It
-is not deployed: `docs/content-agent-vps-runbook.md` has the steps of
-the owner. The change of the Worker that sends the event is written in
-`apps/pipeline-workers`. It is not deployed: Part 6 of the same
-runbook has those steps.
+the Docker image, the deploy and the wizard that sets the secrets. The
+owner deployed it on 24 December 2026, by the steps of
+`docs/content-agent-vps-runbook.md`. The change of the Worker that
+sends the event is in `apps/pipeline-workers`. The owner deployed it
+on the same day, by Part 6 of the same runbook.
 
 This is the design of `content-agent`, a new app of Govbase. It runs
 all the time on its own VPS. It takes each new paper, asks Jev about

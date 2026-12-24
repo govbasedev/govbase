@@ -7,7 +7,7 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 - **VPS:** a terminal on the VPS, after you log in with SSH.
 - **Browser:** a web page.
 
-**What the agent does today.** It listens for events, and asks Jev about each paper. It writes no article. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
+**What the agent does today.** It listens for events, and asks Jev about each paper. It writes no article. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part. The owner did Parts 2 to 6 on 24 December 2026.
 
 ## Part 1. What makes the VPS safe
 
@@ -187,9 +187,14 @@ If the command asks you to sign in, run `cloudflared tunnel login`.
 If there is no row named `govbase-content`, make the tunnel and its address:
 ```
 cloudflared tunnel create govbase-content
-cloudflared tunnel route dns govbase-content content.govbase.co.uk
 ```
-Good: `cloudflared tunnel list` shows a row named `govbase-content`.
+Good: the last line is `Created tunnel govbase-content with id <id>`. Copy the id.
+
+Then give the tunnel its address. Put the id in place of `<id>`. Use the id and not the name: with the name, `cloudflared` gave the address to another tunnel on 23 December 2026.
+```
+cloudflared tunnel route dns --overwrite-dns <id> content.govbase.co.uk
+```
+Good: the line ends with `tunnelID=` and the id of `govbase-content`. If it shows another id, the address leads to another server: run the command again with the right id.
 
 ### Step 4.2. Run the wizard
 
