@@ -9,7 +9,7 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 
 **What the agent does.** It listens for events, and asks Jev about each paper. After Part 9 it also writes articles for the best papers, and puts them in Linear for you to review. After Part 10 it puts each article that you approve on the site. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
 
-**Where you are.** You did Parts 2 to 6 and Part 9 on 24 December 2026. Part 10 is next.
+**Where you are.** You did Parts 2 to 6, Part 9 and Steps 10.1 to 10.3 on 24 December 2026. Step 10.4 is next. The site has no articles and is not in search engines until its new design is complete.
 
 ## Part 1. What makes the VPS safe
 
@@ -235,8 +235,8 @@ The wizard has twelve stages. Each stage shows one value, where to find it, and 
 | 8 | The OpenRouter key | Make a key with a credit limit. Paste it |
 | 9 | The Linear app | Copy the two values of the application `Govbase`. Paste them |
 | 10 | The Linear webhook secret | Copy the signing secret of the webhook. Paste it |
-| 11 | The R2 key of the articles | Make a second token in the Cloudflare dashboard. Paste two values. Step 10.5 says how |
-| 12 | The Bing key | Copy the key from Bing Webmaster Tools. Paste it. Step 10.4 says how |
+| 11 | The R2 key of the articles | Make a second token in the Cloudflare dashboard. Paste two values. Step 10.8 says how |
+| 12 | The Bing key | Copy the key from Bing Webmaster Tools. Paste it. Step 10.8 says how |
 
 - When GitHub already holds a value, the wizard asks before it replaces it. Answer `n` to keep it.
 - A warning in yellow means that a stage set nothing. Do what it says.
@@ -434,11 +434,13 @@ Do Steps 8.1 and 8.2 in this order. A deploy with no Grafana token fails before 
    ```
 2. At stages 1 to 6, answer `n`. GitHub holds those values already.
 3. At stage 7, the wizard opens Grafana Cloud. Make an access policy named `govbase-content-agent`, for the stack that the pipeline uses. Tick the scope **Write** for metrics, and nothing more. Add a token with the same name and no expiration. Paste the token. It starts with `glc_`.
-4. At stages 8 to 10, do what Step 9.3 says. At stages 11 and 12, do what Step 10.5 says. The deploy needs those values too.
+4. At stages 8 to 10, do what Step 9.3 says. At stages 11 and 12, do what Step 10.8 says. The deploy needs those values too.
 
 Good: the last screen says `GitHub holds the sixteen secrets`, and names the values that this run sent.
 
 ### Step 8.2. Deploy
+
+**Before you push.** Read "Do not push `content-agent`" at the start of Part 10. This push can put your approved articles on the site.
 
 1. **Mac.** Push the commit with the metrics to `main` of `content-agent`.
 2. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Wait for the `deploy` run.
@@ -533,7 +535,7 @@ To change one, edit its line before the push. The name is the model id on `openr
 3. At stage 8, make a key in OpenRouter with the name `govbase-content-agent`. Give it a credit limit. The account must have credit.
 4. At stage 9, copy the Client ID and the Client secret of the application `Govbase` in Linear.
 5. At stage 10, copy the signing secret of the webhook of the team `Content`. Do not change the address of the webhook yet.
-6. At stages 11 and 12, do what Step 10.5 says.
+6. At stages 11 and 12, do what Step 10.8 says.
 
 Good: the last screen says `GitHub holds the sixteen secrets`.
 
@@ -611,11 +613,22 @@ With three articles in a day, wait some weeks before you choose a model from it.
 - A **bucket** is a folder for files at Cloudflare R2.
 - A **sitemap** is a file that lists our pages for a search engine.
 - **Bing Webmaster Tools** is the free tool in which Bing shows how people find a site. Copilot finds its sources with Bing.
+- **Google Search Console** is the same kind of tool for Google Search.
+- To **list** a page means that a search engine shows it in its results.
+- The **test site** is a second copy of the site, at `https://dev.govbase.co.uk`. You try the new design there.
+- An **IP address** is the number of your internet connection.
 - The **place** of a page is where it stands in the results of a search. Place 1 is the top.
 
-Do the steps in this order. The site goes first, so that Bing can check it. The agent goes last, because its deploy needs the three new secrets.
+Do the steps in this order:
 
-**Before you start.** Each article that has the status `Approved` in Linear goes public about a minute after Step 10.7. If you do not want one of them on the site, set it to `Rejected` before that step.
+| Steps | When | What |
+| --- | --- | --- |
+| 10.1 to 10.3 | Done | The site is online, with no articles |
+| 10.4 to 10.6 | Now | Hide the site from search engines, open the test site, add the site to Bing and Google |
+| 10.7 to 10.12 | When the new design is complete | Put the design live, put the articles on the site, let search engines list it |
+| 10.13 and 10.14 | After that | Daily use |
+
+**Do not push `content-agent` before Step 10.10.** Each push of its `main` puts the agent live. Then each article that has the status `Approved` in Linear goes public about a minute later. Until then, the agent on the server still writes its articles in Linear, and you can still review them.
 
 ### Step 10.1. Make the bucket
 
@@ -656,18 +669,82 @@ Good: the run is green, and the page says "There are no articles yet". The addre
 
 If the deploy fails with an error about permission, the token of Step 10.2 needs one more right. Cloudflare does not say which rights are the least. Copy the error line into Claude Code.
 
-### Step 10.4. Add the site to Bing
+### Step 10.4. Hide the site from search engines
 
-1. **Browser.** Open `https://www.bing.com/webmasters`. Sign in with a Microsoft account.
-2. Add the site `https://govbase.co.uk`. Bing asks you to prove that you own it. Choose the way with a DNS record, and add the record that Bing shows in the Cloudflare dashboard, under **DNS**, with the proxy off. Then click **Verify**.
-3. Open **Sitemaps**. Submit `https://govbase.co.uk/sitemap.xml`.
-4. Open **Settings**, then **API access**. Accept the terms if Bing asks. Open **API Key**, and click **Generate API Key**.
+The site has a switch, `IS_LISTED_IN_SEARCH` in `apps/site/src/lib/siteAddress.ts`. While it is `false`, each page tells search engines not to list it.
 
-Good: the site is in the list with no request to verify it, and the page shows a key. Leave the page open for the next step.
+1. **Mac.** Commit the change of the site, and push it to `main` of `site`. Wait for the `deploy` run.
+2. **Mac.** Look for the tag in the live page:
+   ```
+   curl -s https://govbase.co.uk/articles/ | grep -o '<meta name="robots"[^>]*>'
+   ```
 
-The help pages of Bing could not be read when this guide was written. So the words on the screen can differ in points 2 and 3.
+Good: it prints `<meta name="robots" content="noindex"/>`. A person with the link can still open the site.
 
-### Step 10.5. Set the three new secrets
+### Step 10.5. Open the test site for your IP address only
+
+Make the rule first. Then the test site is never open to other people.
+
+1. **Mac.** Find your two addresses. The second command prints nothing when your connection has no IPv6, the newer kind of address.
+   ```
+   curl -4 -s https://www.cloudflare.com/cdn-cgi/trace | grep '^ip='
+   curl -6 -s https://www.cloudflare.com/cdn-cgi/trace | grep '^ip='
+   ```
+2. **Mac.** Shorten the IPv6 address, because your Mac changes its second half often. Keep the first four groups, and end with `::/64`. So `2001:db8:1:2:aaaa:bbbb:cccc:dddd` becomes `2001:db8:1:2::/64`.
+3. **Browser.** In the Cloudflare dashboard, open the zone `govbase.co.uk`, then **Security**, then **Security rules**. Click **Create rule**, then **Custom rules**. Give it the name `dev only for the owner`.
+4. Click **Edit expression**. Paste this line, with your two addresses in place of the examples. Leave out the second one if you have none.
+   ```
+   (http.host eq "dev.govbase.co.uk" and not ip.src in {203.0.113.7 2001:db8:1:2::/64})
+   ```
+5. Choose the action **Block**, and click **Deploy**. The Free plan has five rules of this kind for a zone. This uses one.
+6. **Mac.** Make the branch `dev`. Its push deploys the test site, and makes the DNS record `dev`. No record with that name existed on 24 December 2026.
+   ```
+   cd ~/govbase/apps/site
+   git switch -c dev
+   git push -u origin dev
+   ```
+7. **Browser.** Wait for the `deploy` run of `dev` in the Actions tab of `govbasedev/site`. Then open `https://dev.govbase.co.uk/articles/`.
+8. **Phone.** Turn Wi-Fi off, and open the same address.
+
+Good: your Mac shows the site, and your phone shows a page of Cloudflare that says that you are blocked.
+
+If your phone shows the site, the rule does not work. In the dashboard, open the Worker `govbase-site-dev`, and remove its domain. Then copy the rule into Claude Code, without your addresses.
+
+- When your Mac is blocked later, your internet connection has a new address. Do points 1 and 2 again, and change the rule.
+- A VPN gives you another address too. So does iCloud Private Relay in Safari. Turn them off for the test site.
+- Never write your address in a file of a repository.
+- To change the design, push to `dev`. The live site does not change.
+
+### Step 10.6. Add the site to Bing and Google
+
+This step only proves that you own the site. The site stays hidden, because of Step 10.4. Do not submit a sitemap yet.
+
+1. **Browser.** Google: open `https://search.google.com/search-console`, and sign in with a Google account. Add a property of the type **Domain**, with the name `govbase.co.uk`. Google shows a text for a `TXT` record.
+2. In the Cloudflare dashboard, open the zone `govbase.co.uk`, then **DNS**. Add a record of the type `TXT` with the name `@` and that text. Go back to Google, and click **Verify**.
+3. Bing: open `https://www.bing.com/webmasters`, and sign in with a Microsoft account. Add the site `https://govbase.co.uk`. Choose the way with a DNS record, and add the record that Bing shows, with the proxy off. Then click **Verify**.
+
+Good: both tools have the site in their list, with no request to verify it. Keep both DNS records: without them the proof ends. A new record can take some hours before a tool finds it.
+
+Both tools can say later that a page is not listed because of `noindex`. That is right until Step 10.12.
+
+The help pages of Bing could not be read when this guide was written. So the words on the screen can differ.
+
+**Stop here until the new design is complete.**
+
+### Step 10.7. Put the new design live
+
+**Mac.** Merge the branch `dev` into `main`, and push it.
+```
+cd ~/govbase/apps/site
+git switch main
+git merge --ff-only dev
+git push origin main
+```
+Good: the `deploy` run of `main` is green, and `https://govbase.co.uk/articles/` has the new design.
+
+If the merge says `Not possible to fast-forward`, `main` has a commit that `dev` does not have. Copy the message into Claude Code.
+
+### Step 10.8. Set the three new secrets
 
 1. **Mac.**
    ```
@@ -676,22 +753,22 @@ The help pages of Bing could not be read when this guide was written. So the wor
    ```
 2. Answer `n` at stages 1 to 10. GitHub holds those values already.
 3. At stage 11, make a new R2 token with the name `govbase-articles`. Choose **Object Read & Write**, and **Apply to specific buckets only** with the bucket `govbase-articles` and no other. Paste the two values under **S3 clients**.
-4. At stage 12, paste the key of Bing.
+4. At stage 12, open Bing Webmaster Tools, then **Settings**, then **API access**. Accept the terms if Bing asks. Open **API Key**, and click **Generate API Key**. Paste the key.
 
 Good: the last screen says `GitHub holds the sixteen secrets`.
 
-### Step 10.6. Choose what goes public
+### Step 10.9. Choose what goes public
 
 **Browser.** Open the team `Content` in Linear. Read each issue with the status `Approved`. Leave it if it can go public. Set `Rejected` if not.
 
-### Step 10.7. Deploy the agent
+### Step 10.10. Deploy the agent
 
-1. **Mac.** Push the commit to `main` of `content-agent`.
+1. **Mac.** Push the commits to `main` of `content-agent`.
 2. **Browser.** Open the Actions tab of `govbasedev/content-agent`. Wait for the `deploy` run.
 
-Good: the run is green. If it stops with a name and `is not set`, do Step 10.5, then click **Re-run all jobs**.
+Good: the run is green. If it stops with a name and `is not set`, do Step 10.8, then click **Re-run all jobs**.
 
-### Step 10.8. Check the first page
+### Step 10.11. Check the first page
 
 **VPS**, as `deploy`, in `/opt/govbase-content`.
 ```
@@ -707,10 +784,31 @@ Good: one line `article published` for each approved article, then one line `pag
 | `pages not saved, a later try comes` with `NoSuchBucket` | Do Step 10.1 |
 | `approved article has no text` | The issue has no title or no text, so it gets no page. Write them, set `Waiting`, then `Approved` |
 | `later approval holds the page` | No fault. Another article on the same matter was approved after this one, so the page shows that one |
-| `look at Bing failed` with `bing: status` and a number | The key of Bing is wrong, or the site is not verified. Do Step 10.4, then stage 12. The agent looks again a day later |
+| `look at Bing failed` with `bing: status` and a number | The key of Bing is wrong, or the site is not verified. Do Step 10.6, then stage 12 of Step 10.8. The agent looks again a day later |
 | `draft failed` with `jev: no answer on an article of the same matter` | Jev did not answer. The agent tries again after an hour |
 
-### Step 10.9. Change or remove a public article
+### Step 10.12. Let search engines list the site
+
+Do this when the design is live and the first articles look right.
+
+1. **Mac.** On `main` of `site`, set `IS_LISTED_IN_SEARCH` to `true` in `src/lib/siteAddress.ts`. Commit it and push it. Wait for the `deploy` run.
+2. **Mac.** Look for the tag again:
+   ```
+   curl -s https://govbase.co.uk/articles/ | grep -oE '<title>[^<]*|content="noindex"'
+   ```
+3. **Browser.** In Google Search Console, open **Sitemaps**. Submit `https://govbase.co.uk/sitemap.xml`.
+4. **Browser.** In Bing Webmaster Tools, open **Sitemaps**. Submit the same address.
+5. **Mac.** Bring `dev` level with `main`, so that you can merge the next design:
+   ```
+   cd ~/govbase/apps/site
+   git switch dev
+   git merge --ff-only main
+   git push origin dev
+   ```
+
+Good: point 2 prints only the title of the page, and both tools accept the sitemap. When point 2 prints nothing, the page did not load. It can take days or weeks before a page shows in the results. The test site stays hidden.
+
+### Step 10.13. Change or remove a public article
 
 **Browser.** In Linear, on the issue of the article:
 
@@ -725,7 +823,7 @@ A reader can see an old page for 5 minutes more, because the browser keeps it fo
 
 Once a week the agent can add a comment that proposes a change of one page. To use it, set `Waiting` on or before the day that the comment names, 14 days later. To leave the page as it is, do nothing.
 
-### Step 10.10. See how the pages do
+### Step 10.14. See how the pages do
 
 **VPS**, as `deploy`, in `/opt/govbase-content`. This shows the views, the clicks and the place of each page in Bing in the last 28 days:
 ```
@@ -735,9 +833,13 @@ The table is empty until Bing has shown a page. That can take some weeks.
 
 **Browser.** For Copilot, open Bing Webmaster Tools, then **AI Performance**. It shows how often Copilot names our pages, and which pages. Bing gives these numbers to a person only, so the agent cannot read them.
 
+**Browser.** For Google, open Google Search Console, then **Performance**. The agent does not read these numbers.
+
 ## Part 11. Later work
 
 ### Change a model
+
+**Before Step 10.10 is done,** read "Do not push `content-agent`" at the start of Part 10. This push can put your approved articles on the site.
 
 1. **Mac.** Edit the line of the stage in `apps/content-agent/deploy/settings.list`. Commit it and push it to `main`.
 2. An article that was picked before keeps its old models. The old model stays in the table of the dashboard.

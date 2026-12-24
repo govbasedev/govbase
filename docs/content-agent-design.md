@@ -75,6 +75,12 @@ The owner decided these on 24 December 2026, for the work on search:
 12. A public page has a link to the source, and no line about AI.
 13. The readers use Copilot. Copilot finds its sources with Bing, so
     the agent measures the pages in Bing. It uses no service of Google.
+14. The site is in Google Search Console too, the free tool of Google
+    Search. A person reads its numbers there, and the agent does not.
+15. Search engines do not list the site, and it has no articles, until
+    its new design is complete. The design is tested at
+    `https://dev.govbase.co.uk`, which opens only from the owner's IP
+    address.
 
 ## The path
 
