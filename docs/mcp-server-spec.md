@@ -236,8 +236,9 @@ paper whose text did not change is never embedded again.
 
 **What the step does for a due paper.**
 
-1. Read the paper text through the parse and OCR readers, as the
-   content step does.
+1. Read the paper text from the document file, with the words of a
+   current scan under each scanned page. The rule is in **OCR store**
+   of the pipeline README.
 2. Cut it into passages (5.3).
 3. Get the embeddings from Workers AI, many passages in one request.
 4. Save the vector records in Vectorize with an upsert. The IDs are

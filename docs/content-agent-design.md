@@ -109,7 +109,7 @@ complete:
 | `scans/<id>.md`       | its scan is current  | the content event only       |
 
 - A scan is current when it is finished and its SDK version is the SDK
-  version of the parse. This is the rule of the content step today.
+  version of the parse. The old content step had the same rule.
 - R2 sends no message for `scans/` today. The owner adds one
   notification rule for it, to the same queue.
 - The body has its own shape, which the README of `content-agent`
@@ -181,7 +181,7 @@ request is a live call.
   each scanned page under the image line of that page. This is the
   rule of **OCR store** in the pipeline README.
 - A paper with fewer than `GOVBASE_LEAST_WORDS` (150) words is skipped.
-- A long paper is cut into parts, as the content step cuts it today.
+- A long paper is cut into parts, as the old content step cut it.
   Each part is one request, with the facts of the paper and the 14
   questions.
 - The questions, the weights of the news value and the limits move
@@ -386,8 +386,9 @@ The Worker holds the secret of the events as `CONTENT_EVENT_SECRET`.
 
 ## What stops in the pipeline
 
-The content step is removed from the pipeline when the agent works.
-The owner sees this list again, and says yes, before the removal.
+The content step is removed from the code of the pipeline since
+24 December 2026. The owner saw this list and said yes. These parts
+are gone:
 
 - The step `content`, with `dev:step:content` and
   `dev:step:local:content`.
@@ -396,10 +397,13 @@ The owner sees this list again, and says yes, before the removal.
 - The tool `store:read-content-report`.
 - The config parts `content` and `linear`, with their secrets.
 - The metrics, the alerts and the board panels of the content step.
+- The rest of the config part `jev`: the address, the limits, the
+  retries and the secret `secrets.jev.apiKey`. The pipeline sends no
+  request to Jev.
 
-These stay, because the parser benchmark uses them: the config part
-`jev`, and `readListedPapers`, which `store:read-paper-sample` calls.
-The rows of `runs` with the step `content` stay as they are.
+These stay, because the parser benchmark uses them: `jev.model`, and
+`readListedPapers`, which `store:read-paper-sample` calls. The rows of
+`runs` with the step `content` stay as they are.
 
 ## Not in the first build
 
@@ -435,10 +439,10 @@ The rows of `runs` with the step `content` stay as they are.
   failed paper with scanned pages comes back only with a new SDK
   version. Nothing checks the two keys at a deploy, so the first
   failed try is the first sign of a wrong key.
-- The content step of the pipeline stops at 5,000 requests to Jev in
-  a run. The agent has no such limit.
+- The old content step stopped at 5,000 requests to Jev in a run. The
+  agent has no such limit.
 - A try that fails sends every part of the paper to Jev again, as the
-  content step does today.
+  old content step did.
 - A read from R2 has no time limit of its own. Bun ends a read that
   hangs after 6 minutes.
 
@@ -450,7 +454,8 @@ The rows of `runs` with the step `content` stay as they are.
 2. The pick, the first pass by batch, and the issue in Linear.
 3. The webhook of Linear, the changes by live call, and the net. The
    `POST /linear` part of the Worker is deleted.
-4. The removal of the content step from the pipeline.
+4. The removal of the content step from the pipeline. Done in the code
+   on 24 December 2026, before parts 2 and 3.
 
 ## Sources
 

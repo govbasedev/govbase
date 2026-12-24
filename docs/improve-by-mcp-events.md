@@ -346,12 +346,9 @@ It can read what the run has: the Claude token and the deploy key. The `parser-s
 
 ### The content step
 
-The content step moves to the same start. The Worker asks Jev about
-each paper, with the content rules of the pipeline. A paper over a
-fixed line of news value goes to the ChatGPT API, which writes the
-article into one Linear issue. A person comments until they approve or
-reject it, and the publish step puts it on the site. Open: one review
-of the finished article only, the delete of the pipeline's content
-step, the OpenAI model, writing samples of local news (check the terms
-and the law, reuse no phrase, reach a source of D1 only through the
-browser or relay), the site, and a skip of long range runs.
+The app `apps/content-agent` does this work now, and
+`docs/content-agent-design.md` is its design. The content step of the
+pipeline is gone since 24 December 2026. Still open here: writing
+samples of local news (check the terms and the law, reuse no phrase,
+reach a source of D1 only through the browser or relay), and the
+site.
