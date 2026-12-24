@@ -9,7 +9,7 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 
 **What the agent does.** It listens for events, and asks Jev about each paper. After Part 9 it also writes articles for the best papers, and puts them in Linear for you to review. After Part 10 it puts each article that you approve on the site. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
 
-**Where you are.** You did Parts 2 to 6, Part 9 and Steps 10.1 to 10.3 on 24 December 2026. Step 10.4 is next. The site has no articles and is not in search engines until its new design is complete.
+**Where you are.** You did Parts 2 to 6, Part 9 and Steps 10.1 to 10.5 on 24 December 2026. Step 10.6 is next. The site has no articles and is not in search engines until its new design is complete.
 
 ## Part 1. What makes the VPS safe
 
@@ -623,8 +623,8 @@ Do the steps in this order:
 
 | Steps | When | What |
 | --- | --- | --- |
-| 10.1 to 10.3 | Done | The site is online, with no articles |
-| 10.4 to 10.6 | Now | Hide the site from search engines, open the test site, add the site to Bing and Google |
+| 10.1 to 10.5 | Done | The site is online with no articles, and hidden from search engines. The test site is open for your IP address only |
+| 10.6 | Now | Add the site to Bing and Google |
 | 10.7 to 10.12 | When the new design is complete | Put the design live, put the articles on the site, let search engines list it |
 | 10.13 and 10.14 | After that | Daily use |
 
@@ -727,7 +727,9 @@ Good: both tools have the site in their list, with no request to verify it. Keep
 
 Both tools can say later that a page is not listed because of `noindex`. That is right until Step 10.12.
 
-The help pages of Bing could not be read when this guide was written. So the words on the screen can differ.
+On 24 December 2026 both DNS records were added, and the public DNS shows them. Google added its record itself, after you authorised it in Cloudflare, and Google shows you as a verified owner. If Google says that you have no access, change to the Google account that you verified with. Bing has the site in its list, but **Verify** gave `Unexpected error occurred` three times. Bing does not say why. Try **Verify** again later. Do not add the record a second time.
+
+Get this done before Step 10.8. The agent reads the numbers of the site from Bing, and Bing gives them only to an owner it has verified.
 
 **Stop here until the new design is complete.**
 
