@@ -9,7 +9,7 @@ This guide puts the content agent on its own OVH VPS. The app is `apps/content-a
 
 **What the agent does.** It listens for events, and asks Jev about each paper. After Part 9 it also writes articles for the best papers, and puts them in Linear for you to review. After Part 10 it puts an article on the test site when you set `On dev`, and on the live site when you set `Approved`. The Worker `pipeline-workers` sends the events only after Part 6, so the agent takes no event before that part.
 
-**Where you are.** You did Parts 2 to 6, Part 9 and Steps 10.1 to 10.7 on 24 December 2026. Steps 10.8 to 10.10 are next: they put articles on the test site. The live site has no articles and is not in search engines until its new design is complete.
+**Where you are.** You did Parts 2 to 6, Part 9 and Steps 10.1 to 10.10 on 24 December 2026. The first article is on the test site. Step 10.11 is next, when the new design is complete. The live site has no articles and is not in search engines until its new design is complete.
 
 ## Part 1. What makes the VPS safe
 
@@ -628,7 +628,7 @@ Do the steps in this order:
 | Steps | When | What |
 | --- | --- | --- |
 | 10.1 to 10.7 | Done | The site is online with no articles, and hidden from search engines. The test site is open for your IP address only. Bing and Google know that you own the site. Linear has the status `On dev` |
-| 10.8 to 10.10 | Now | Put articles on the test site |
+| 10.8 to 10.10 | Done | The agent puts each article that is `On dev` on the test site. Do Step 10.10 again for each new article |
 | 10.11 to 10.13 | When the new design is complete | Put the design live, promote the articles, let search engines list the site |
 | 10.14 and 10.15 | After that | Daily use |
 
