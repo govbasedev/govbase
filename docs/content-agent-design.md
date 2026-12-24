@@ -438,6 +438,12 @@ sign that something changed: it then reads its waiting issues from
 Linear. So it saves no message, and a message that comes twice does no
 harm.
 
+The agent puts a thumbs up on each new comment before it starts the
+change, also while it works on another article. So the person knows that
+the comment has arrived. A comment of an issue with another status than
+`Waiting` or `Final draft` gets none, because the agent does nothing
+with it.
+
 | A person                          | The agent                                             |
 | --------------------------------- | ----------------------------------------------------- |
 | comments on a waiting issue       | changes the article with a live call to its edit model |
