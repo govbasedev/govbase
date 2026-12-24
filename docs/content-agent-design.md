@@ -707,7 +707,12 @@ These stay, because the parser benchmark uses them: `jev.model`, and
 
 - The house style. The first one is the draft from section 22.2 of the
   deleted design, `docs/pipeline-content-step-design.md`. It is in
-  `src/write/prompts.ts` of the app.
+  `src/write/prompts.ts` of the app. On 24 December 2026 the owner
+  added an editorial style, in `src/write/editorialStyle.txt`. Only
+  the owner changes that file. The README of the app says which rules
+  come before it. The first articles in this style can show if more
+  texts fail the checks: the style asks why the news matters, and the
+  checks stop an effect that the paper does not give.
 - The two models of each stage. By decision of the owner, the test is
   Google against OpenAI for now. All three stages start with Gemini 4
   Neon and GPT-6.2 Sol. The owner can change each one with one line
