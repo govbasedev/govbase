@@ -222,7 +222,7 @@ request is a live call.
   rule of **OCR store** in the pipeline README.
 - A paper with fewer than `GOVBASE_LEAST_WORDS` (150) words is skipped.
 - A long paper is cut into parts, as the old content step cut it.
-  Each part is one request, with the facts of the paper and the 16
+  Each part is one request, with the facts of the paper and the 17
   questions.
 - The questions, the weights of the news value and the limits move
   from `config/config.yaml` of the pipeline into the agent.
@@ -256,6 +256,17 @@ Here a model writes first, so each limit stops a part:
   December 2026. A part that only asks its meeting to agree a thing
   gets no article, because nobody can see the result in it. Each part
   of a long paper is judged alone.
+
+**Governance disputes.** This is a decision of the owner of 25 December
+2026. A governance dispute is a matter that is disputed, that went
+wrong, or that many residents would question, in how the council makes
+decisions, spends public money or is held to account. An example is a
+critical audit. Such a part passes with no decision and no next step,
+and gets a news value from 80 to 100. The last two stops of the list do
+not count for it. All the others do, so a part that says that a named
+person broke the law, was dishonest or was negligent gets no article.
+The model gives a councillor or an officer who is blamed by the role
+only.
 
 A part that is stopped gets no article. The record keeps its answers
 and the name of the limit.
