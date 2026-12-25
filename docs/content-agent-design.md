@@ -222,7 +222,7 @@ request is a live call.
   rule of **OCR store** in the pipeline README.
 - A paper with fewer than `GOVBASE_LEAST_WORDS` (150) words is skipped.
 - A long paper is cut into parts, as the old content step cut it.
-  Each part is one request, with the facts of the paper and the 14
+  Each part is one request, with the facts of the paper and the 16
   questions.
 - The questions, the weights of the news value and the limits move
   from `config/config.yaml` of the pipeline into the agent.
@@ -251,6 +251,11 @@ Here a model writes first, so each limit stops a part:
 - It says or suggests that a named person or company did wrong.
 - It is mostly broken text.
 - A content answer or the confidence of an answer is under its limit.
+- It records no decision, and it gives no next step after the meeting,
+  such as a follow-up meeting. This is a decision of the owner of 25
+  December 2026. A part that only asks its meeting to agree a thing
+  gets no article, because nobody can see the result in it. Each part
+  of a long paper is judged alone.
 
 A part that is stopped gets no article. The record keeps its answers
 and the name of the limit.
