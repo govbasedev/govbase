@@ -460,11 +460,13 @@ with it.
 | edits the description by hand     | nothing. The next change starts from the edited text, but a rewrite does not |
 
 **A change.** The live call holds the text of the part, the article as
-it is in Linear now, and all new comments of the issue. A rewrite is
-the exception, see below.
+it is in Linear now, and all new comments of the issue. The comments of
+before go with it as a block of their own, so that the model keeps a
+decision that a person gave. A rewrite is the exception, see below.
 
-- The same checks run on the reply. The comments count as the paper
-  too, so a person can add a fact.
+- The same checks run on the reply. The new comments count as the paper
+  too, so a person can add a fact. For the question about a decision,
+  all comments of the issue count.
 - When the checks pass, the agent replaces the article and adds a
   comment that lists only the sentences that changed. So a person does
   not read the whole article again.
@@ -748,10 +750,10 @@ These stay, because the parser benchmark uses them: `jev.model`, and
 - The use of the statuses `Written`, `Not written` and `Expired` in
   Linear. The agent uses none of them.
 - The check `overstates_the_stage` compares an article with its paper
-  only, not with the older article or the notes of a person. So it can
-  stop an update that says that a council has decided, when only the
-  older article or the person says so. The question is a choice of the
-  owner.
+  and, by decision of the owner, with all comments of a person. It does
+  not count the older article or an edit by hand. So it can stop an
+  update that says that a council has decided, when only the older
+  article says so. A comment that gives the decision solves it.
 - Two pages of one council can become one matter later, when a third
   article is on the matter of both. The new article takes the page
   that was approved last, and the other page stays.
