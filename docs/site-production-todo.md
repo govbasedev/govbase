@@ -160,13 +160,16 @@ result.
   `https://mcp.govbase.co.uk` (item 8.1).
 - [ ] **4.3 Search by topic.** The plan is in section 5 of
   `docs/mcp-server-spec.md`. The pages promise it.
-  **Scope agreed, not built.** On 26 December 2026 you agreed the scope:
-  meaning search, which finds text with a meaning near the question. The
-  tool `search_papers` gets three additions: a sort by newest first, a
-  filter by a list of institutions, and the address of the original paper
-  in each result. One more tool gives the latest meetings of all
-  institutions. Keyword search, which finds exact words, waits. The build
-  is `apps/pipeline` first, then `apps/mcp`.
+  **Plan agreed, not built.** On 26 December 2026 you agreed to the plan:
+  meaning search, which finds text with a meaning near the question, with
+  the tool `search_papers`, and one tool that lists meetings,
+  `list_meetings`. Keyword search, which finds exact words, waits.
+  The order of work: your test (step 0), then `apps/parser-sdk`, then
+  `apps/pipeline`, then your steps by hand, then `apps/mcp`.
+  What you do: run the search test of step 0, which decides the size of
+  the model (256 or 768); make the vector index; make the API token for
+  the step `embed`; start the first full run; and set a spend alert at
+  Cloudflare. The steps are in 5.14 of the spec.
 - [ ] **4.4 Alerts.** The pages promise them, but no plan is written yet. Claude
   writes the plan first, and you say yes to it before the build.
 - [ ] **4.5 The limits of the MCP server.** Each person gets a limit on the

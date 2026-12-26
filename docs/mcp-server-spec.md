@@ -1,6 +1,6 @@
 # Govbase MCP server: the next changes
 
-Draft 5, 26 December 2026.
+Draft 6, 26 December 2026.
 
 This file says what to build next in the Govbase MCP server,
 `apps/mcp`, and the pipeline work that it needs. It holds the design
@@ -47,7 +47,8 @@ Words used in this file:
 - **Passage**: a part of the paper text of about 300 words. Each
   passage gets one embedding.
 - **Vector record**: one passage in the vector index: its ID, its
-  embedding, and a few facts about it, the metadata.
+  embedding, and the metadata. The metadata is a few facts about the
+  passage, and its text.
 - **Vectorize**: the Cloudflare vector database. It finds the vector
   records nearest to the embedding of a question.
 - **Workers AI**: the Cloudflare service that runs AI models. Here it
@@ -123,12 +124,12 @@ Do not start the next phase until I say so.
 2. **Search** (section 5): the pipeline step `embed`, the Vectorize
    index, the tool `search_papers`, and the tool `list_meetings`
    (5.10). This is item 4.3 of `docs/site-production-todo.md`. The
-   work in `apps/pipeline` comes first, then the work in `apps/mcp`.
-   Keyword search (5.9) is not a part of it.
-3. **The download route and the limits that are left** (6.6, 6.8 and
-   6.9): the `/documents/` route with its limit, the limits of
-   `search_papers`, the limit of `request_tool` in a minute, and the
-   limit on the size of a request body.
+   order of work is in 5.14: a test by the owner first, then
+   `apps/parser-sdk`, then `apps/pipeline`, then `apps/mcp`. Keyword
+   search (5.9) is not a part of it.
+3. **The download route and the limits that are left** (6.6 and 6.8):
+   the `/documents/` route with its limit, the limit of `request_tool`
+   in a minute, and the limit on the size of a request body.
 4. **Deploy** (section 7): the cost report, the deploy steps and the
    README.
 
@@ -150,6 +151,10 @@ its design on 26 December 2026. Its order of work is in 6.15.
 - **Budget.** The Workers Paid plan ($5 a month), plus Vectorize and
   Workers AI for search (5.8). No other paid service. No service
   outside Cloudflare. No Cloudflare AI Search.
+- **The limits of Cloudflare are the source of truth.** A design
+  starts from the real limits and prices of Cloudflare (5.16), not
+  from a limit that this file set by its own opinion. The spend limit
+  of Workers can go up when a design needs it.
 - **The plan is shared.** The pipeline uses the same D1 database, the
   same R2 bucket and the same plan.
 - **Storage.** The server stores no file in R2. The server's own
@@ -176,172 +181,317 @@ its design on 26 December 2026. Its order of work is in 6.15.
    `src/lib/budget.ts` keeps for 60 seconds (6.9).
 4. Use MCP specification version `2026-07-28`.
 5. **Read the pipeline's data in place.** Do not copy paper text into
-   D1, into new R2 files or into the vector index. The server reads
-   the extract of a search result from the files of the paper in R2.
+   D1 or into new R2 files. The vector index is the one copy: the
+   pipeline saves the text of each passage in its vector record
+   (5.4). Only the pipeline writes it. The server reads the snippet
+   of a search result from the vector record.
+6. **An index on a pipeline table is the pipeline's work.** The server
+   never changes the tables of the pipeline. When a tool needs an
+   index, the owner agrees to it, and the pipeline adds it to its own
+   schema list. `events_by_date` is the one index of this kind
+   (5.10).
+7. **Every tool that gives a list** has the optional inputs `limit`
+   (1 to 50, default 20), `cursor` and `sort`, and its answer has
+   `next_cursor`. No tool uses an offset. The values of `sort` depend
+   on the tool.
 
 ## 5. Search
 
 Section 5 is item 4.3 of `docs/site-production-todo.md`, search by
-topic. The owner agreed its scope on 26 December 2026:
+topic. The owner agreed to this design on 26 December 2026. It is not
+built.
 
-- meaning search, with the tool `search_papers` (5.1 to 5.8);
-- one more tool with no vectors, `list_meetings`, which gives the
-  latest meetings of all institutions (5.10);
-- keyword search waits (5.9).
+- Meaning search, with the pipeline step `embed`, one Vectorize index
+  and the tool `search_papers` (5.1 to 5.6).
+- One tool that lists meetings, `list_meetings` (5.10). It uses no
+  vectors. It takes the place of `list_meetings_by_institution`.
+- Keyword search waits (5.9).
 
-5.11 says what meaning search does not do.
+The other parts: change the model later (5.7), the cost (5.8), what
+meaning search does not do (5.11), the budget rule (5.12), the texts
+to approve (5.13), the order of work (5.14), what only a real deploy
+can prove (5.15), the facts from Cloudflare's pages (5.16), and what
+is not verified (5.17).
+
+**One thing is not decided: the size of the model.** The size is the
+number of dimensions of each embedding: 256 or 768. Step 0 of the
+order of work (5.14) decides it with a test. Until then, this file
+writes `<size>` where the number goes. Do not make the index, and do
+not write a size into a config file, before the owner gives the
+number.
 
 ### 5.1 How it works
 
-1. After each pipeline run, the pipeline step `embed` finds each paper
-   that is new, or whose paper text changed. It cuts the paper text
-   into passages, gets an embedding of each passage from Workers AI,
-   and saves the vector records in Vectorize.
+1. In each daily run of the pipeline, the step `embed` finds each
+   paper that is new or changed. It cuts the paper text into passages,
+   gets an embedding of each passage from Workers AI, and saves the
+   vector records in Vectorize. Each vector record holds the text of
+   its passage.
 2. An agent calls `search_papers` with a question in plain words. The
    Worker gets the embedding of the question from Workers AI, with the
-   same model, and asks Vectorize for the nearest vector records.
-3. The Worker checks each result against D1, reads a short extract
-   from R2, and returns the best papers. Each result has a `get_paper`
-   cursor that opens the paper at the place of the passage.
+   same model and size, and asks Vectorize for the 100 nearest vector
+   records.
+3. The Worker keeps the best passage of each paper, reads the passages
+   of one page from Vectorize, checks each paper against D1, and
+   returns the results. Each result has a `get_paper` cursor that
+   opens the paper at the place of the passage.
+
+A search reads no file from R2.
 
 ### 5.2 The model and the index
 
-- The model is `@cf/google/embeddinggemma-2` of Workers AI, with 256
-  dimensions. It is the cheapest choice for the first version (5.8).
-  A larger size or a larger model is a later full run (5.7).
-- The pipeline and the Worker use the same model and the same
-  dimensions. Both are config values: in the pipeline config, and in
-  `wrangler.jsonc`.
-- There is one Vectorize index for each model and size. Its name holds
-  both, for example `govbase-papers-gemma2-256`. Metric: cosine.
-- The index has two metadata indexes. They must exist before the first
-  vector record is saved, or Vectorize does not filter on them:
-  - `source_id`, type string;
-  - `event_day`, type number.
-- The owner makes the index. Agents never run `wrangler deploy`,
-  `wrangler dev` without `--local`, or a command with `--remote`.
+- The model is `@cf/google/embeddinggemma-2` of Workers AI. It gives
+  768 dimensions. It can also give 128, 256 or 512. Cloudflare says
+  that the short sizes have "a small quality cost" (5.16).
+- **The size is 256 or 768. Step 0 decides (5.14).** If the search
+  test finds the same papers at 256 as at 768, the size is 256. If
+  not, the size is 768.
+- The pipeline and the Worker use the same model and the same size.
+  Both are config values: in the pipeline config, and in
+  `wrangler.jsonc` (section 9).
+- There is one Vectorize index for each model and size. Its name
+  holds both: `govbase-papers-gemma2-<size>`. Metric: cosine. Cosine
+  is a way to measure how near two embeddings are.
+- There is one index for both servers. The test server and the live
+  server read the same index, because both read the same live
+  database (6.13).
+- The index has four metadata indexes. A metadata index lets a query
+  filter on one field of the metadata. Each one must exist before the
+  first vector record is saved, or Vectorize does not filter on it.
+  Vectorize allows 10 for one index.
 
-```
-bunx wrangler vectorize create govbase-papers-gemma2-256 --dimensions=256 --metric=cosine
-bunx wrangler vectorize create-metadata-index govbase-papers-gemma2-256 --propertyName=source_id --type=string
-bunx wrangler vectorize create-metadata-index govbase-papers-gemma2-256 --propertyName=event_day --type=number
-```
+| Field | Type | Use |
+|---|---|---|
+| `source_id` | string | The filter `institution_ids`, with the operator `$in`. An institution ID is 36 bytes. Vectorize indexes the first 64 bytes of a value. |
+| `event_day` | number | The date filter. The date of the meeting as a number, for example `20261201`. A range with `$gte` and `$lte`. |
+| `event_year` | number | The free plan: `event_year` equals 2023. An equal test is safer than a range (5.17). |
+| `shard` | number | A number from 0 to 63. It splits one search into parts that do not overlap, for deep paging (5.6). It is in the index from the first run, because a field cannot be added later without a full run. |
+
+- The owner makes the index and its four metadata indexes (5.14).
+  Agents never run `wrangler deploy`, `wrangler dev` without
+  `--local`, or a command with `--remote`.
 
 ### 5.3 Passages
 
-The `embed` step cuts the paper text of each paper into passages:
+The `embed` step cuts the paper text of each paper into passages.
 
-- A passage holds whole lines of the document file. An image line and
-  the scan words after it are one line, as in `get_paper`.
-- The target size is `embed.passageWords` (300) words, counted as the
-  parser SDK counts them.
-- A passage starts at a heading when one is near. The sections of
-  `readMarkdownSections` of the parser SDK give the headings.
-- A line with more words than a passage is cut into passages at a
-  space. Each of those passages has the offset of that line.
-- A passage starts inside a table only when the table is longer than a
-  passage. Then it also keeps the offset of the header row of the
-  table, as `table_head`, the same as a `get_paper` cursor does.
-- Each passage keeps the offset in the document file of its first
-  line. This offset is always the start of a line. It is a place in
-  the document file, not in the paper text.
+- **The cutter is in the parser SDK.** `readPassages(markdown,
+  { passageWords, passageLeastWords })` exists. It gives each passage
+  with its `offset`, `tableHead`, `heading` and `text`. The SDK holds
+  no size: the pipeline gives both numbers as arguments.
+- **The gap for scanned papers.** `readPassages` reads the document
+  file only. The document file of a scanned paper is a list of image
+  lines with no words. So the SDK gets one new function (step S1 of
+  5.14):
+  - It takes the document file, the scan words, and the two sizes.
+  - It puts the scan words of each page under the image line of that
+    page. Then it cuts the passages.
+  - It gives the same four values as `readPassages`.
+  - Each `offset` is the start of a line of the document file. A
+    passage inside the scan words of a page has the offset of the
+    image line of that page.
+  - The coder of S1 gives the function its name, by the rules of the
+    SDK.
+- **The sizes.** `embed.passageWords` is 300 and
+  `embed.passageLeastWords` is 150. They are the start values. Step 0
+  tests 200, 300 and 500 words (5.14). No limit of Cloudflare sets
+  the size: the model takes 8,192 tokens. Smaller passages cost more:
+  200 words make about 1.5 times the vector records.
+- `offset` is a place in the document file, not in the paper text.
+  `tableHead` is the offset of the header row of a table, when the
+  passage starts inside a long table. A `get_paper` cursor uses the
+  same two values.
 
-The embedded text of a passage is:
+**The embedded text.** The model's page gives one form for a document
+and one for a question. Use them:
 
-1. the title line, `<council name> · <paper title>`, where the paper
-   title is the link title in the first meeting of the paper (5.4);
-2. the heading of the section of the passage, when the passage does
-   not start with it;
-3. the text of the passage, with the image links left out. The scan
-   words stay.
+- A passage: `title: <institution name> · <paper title> · <heading> | text: <passage>`
+- A question: `task: search result | query: <question>`
+
+The paper title is the title of the link in the newest meeting of the
+paper (5.4). The passage has its scan words.
 
 ### 5.4 The vector record
 
 | Part | Value |
 |---|---|
-| `id` | The first 56 characters of the paper ID, then `-`, then the number of the passage, from 0. At most 64 bytes, the limit of Vectorize. |
-| `values` | The embedding: 256 numbers. |
-| `metadata.paper_id` | The paper ID, 64 hex characters. |
-| `metadata.meeting_id` | The ID of the first meeting of the paper. |
-| `metadata.source_id` | The `events.source_id` of that meeting. |
-| `metadata.event_day` | The date of that meeting as a number, for example `20251201`. Left out when the meeting has no date. |
+| `id` | The paper ID as base64url, which is 43 characters. Then a dot. Then the number of the passage, from 0. At most 50 bytes. The limit of Vectorize is 64 bytes. |
+| `values` | The embedding: `<size>` numbers. |
+| `metadata.source_id` | The `events.source_id` of the newest meeting. |
+| `metadata.event_day` | The date of the newest meeting as a number, for example `20261201`. Left out when the meeting has no date. |
+| `metadata.event_year` | The year of that date, for example `2026`. Left out when the meeting has no date. |
+| `metadata.shard` | The first byte of the paper ID, modulo 64. So it is 0 to 63, and all passages of one paper have the same value. |
+| `metadata.meeting_id` | The ID of the newest meeting of the paper. |
 | `metadata.offset` | The offset of the first line of the passage in the document file. |
 | `metadata.table_head` | The offset of the header row of the table, when the passage starts inside a long table. Left out otherwise. |
 | `metadata.hash` | The `documents.hash` of the paper when the passage was made. |
+| `metadata.heading` | The heading of the section of the passage. |
+| `metadata.text` | The text of the passage, with the scan words. It is cut to 6,000 bytes, never inside a character. The limit of Vectorize is 10 KiB of metadata for each vector record. |
 
-The first meeting of a paper is the meeting with the earliest
-`event_date` of the meetings that link the paper. A meeting with no
-date comes last. When two meetings have the same date, the lower
-meeting ID comes first. The first meeting is fixed when the paper is
-embedded. A paper of two meetings is found through its first meeting
-only, and `get_paper` is called with that meeting.
+**The ID gives the paper.** The server reads the paper ID back from
+the vector ID. So a query that returns 100 IDs with no metadata is
+enough to group the passages by paper.
 
-No paper text is saved in a vector record.
+**The passage text is in the index.** Vectorize does not charge for
+metadata. So a search needs no file read, and the agent gets the full
+passage in one call.
+
+**The newest meeting.** A paper of two meetings is found through its
+newest meeting only. The result names that meeting, and `get_paper` is
+called with it.
+
+- The newest meeting is the one with the latest `event_date` of the
+  meetings that link the paper.
+- A meeting with a date comes before a meeting with no date.
+- When two meetings have the same date, the higher meeting ID wins.
+- This is the rule of `readListedPapers` in the pipeline,
+  `src/domain/readListedPapers/readListedPapers.ts`. The `embed` step
+  uses that function. It does not write the rule a second time.
+- When a paper gets a newer meeting, the paper is due again (5.5).
+- The cost of this rule: a paper of a meeting in 2023 and a meeting
+  in 2024 is not found by a free account.
 
 ### 5.5 The pipeline step `embed`
 
 This is pipeline work. Read `apps/pipeline/AGENTS.md` first. The
 pipeline README gets a section **Embed** when the step is built.
 
-**Where it runs.** After `ocr`: `list`, `read`, `parse`, `ocr`,
-`embed`, `content`. Both `cloud:run` and `cloud:period` run
-it, so it runs after every run. `dev:step` runs it on its own.
+**Where the pipeline runs.** The pipeline runs on two VPS servers. A
+VPS is a rented server. A timer on the leader server starts
+`tools/vps/runChain.sh` each day at 06:00 UK time. The chain today is
+`list`, `read`, `parse`, `ocr`.
 
-**Which papers are due.** The step keeps one row for each embedded
-paper in a new pipeline table, `embeddings`:
+**Where `embed` runs.** The owner agreed that `embed` joins the daily
+chain, after `ocr`: `list`, `read`, `parse`, `ocr`, `embed`.
+
+- `STEPS` in `runChain.sh` gets `embed`. The structure test
+  `tools/structure/vpsChainLeavesOutGatedSteps.test.mjs` allows it.
+- `embed` runs as one task. It has no shares.
+- `tools/vps/runStep.sh embed` runs the step alone on the VPS.
+  `dev:step:embed` runs it on the Mac.
+- `embed` calls the model of Cloudflare Workers AI directly. It does
+  not go through OpenRouter, and it has no `dev:step:local` command.
+  The rule of `apps/pipeline/AGENTS.md` about a step that uses a
+  model is for models that write text. The coder of step P6 adds one
+  sentence there for this case. The same coder changes the lines of
+  that file that name the four steps of `STEPS`, that say that the
+  servers hold no key of a model, and that list the tables that the
+  MCP server reads.
+
+**The table `embeddings`.** A new pipeline table, `WITHOUT ROWID`. It
+is made with the other tables, in the schema list of
+`createListStore`. It has one row for each embedded paper.
 
 | Column | Holds |
 |---|---|
 | `file_id` | The paper ID. The primary key. |
+| `run_id` | The newest run that tried the paper, as in `documents` and `scans`. |
+| `ok_run_id` | The newest run that embedded the paper, as in `documents` and `scans`. |
 | `hash` | The `documents.hash` that was embedded. |
 | `scan_run_id` | The `scans.ok_run_id` of the scan that was embedded, or an empty text when the scan was not current. |
-| `model` | The model and the dimensions, for example `@cf/google/embeddinggemma-2:256`. |
+| `event_id` | The newest meeting of the paper, as in the metadata. |
+| `model` | The model, the size and the passage size, in the form `@cf/google/embeddinggemma-2:<size>:<passage words>`. |
 | `passage_count` | The number of vector records of the paper. |
-| `ok_run_id` | The run that embedded the paper. |
 
-A paper is due when it has no row, or when its `documents.hash`, its
-current scan run or the `model` of the config differs from its row. A
-paper whose text did not change is never embedded again.
+`run_id` and `ok_run_id` give `embed` the same retry rule as `parse`
+and `ocr`, with the same count of tries.
 
-**What the step does for a due paper.**
+**Which papers are due.** A paper is due when:
 
-1. Read the paper text from the document file, with the words of a
-   current scan under each scanned page. The rule is in **OCR store**
-   of the pipeline README.
-2. Cut it into passages (5.3).
-3. Get the embeddings from Workers AI, many passages in one request.
-4. Save the vector records in Vectorize with an upsert. The IDs are
-   fixed (5.4), so the new records take the place of the old ones.
-5. When the paper had more passages before, delete the vector records
-   with the higher numbers.
+- it has no row; or
+- its `documents.hash` differs from the row; or
+- its current scan differs from the row; or
+- its newest meeting differs: the ID of the meeting, its date or its
+  institution; or
+- the `model` of the config differs from the row.
+
+Every passage of a due paper is embedded again. That costs less than
+a cent for a thousand papers. A paper with no change is never
+embedded again.
+
+**The work for one paper.**
+
+1. Read the text through `ParseStoreReader.readDocumentText`. Read
+   the scan words through a new `readScanText` on `OcrStoreReader`.
+2. Cut the passages (5.3).
+3. Ask Workers AI for the embeddings, 50 passages in one request.
+4. Upsert the vector records to Vectorize, 1,000 records in one call.
+   An upsert saves a record, and writes over a record with the same
+   ID. The body is NDJSON: one JSON object on each line.
+5. Delete the vector records with a number above the new passage
+   count.
 6. Save the row in `embeddings`.
 
 A paper that is no longer a paper, for example after
 `store:remove-document-rows`, loses its vector records and its row.
 
-**How it reaches Cloudflare.** Through the Cloudflare API, with an API
-token that the owner adds as a secret:
+The step works in rounds. The papers of the newest meetings come
+first.
 
-- Workers AI: `POST /accounts/{account_id}/ai/run/@cf/google/embeddinggemma-2`.
-- Vectorize: the upsert call and the delete-by-IDs call of the index.
-  One upsert takes at most 5,000 vector records.
+**New code in `src/infrastructure/`.**
 
-The Cloudflare API allows 1,200 calls in five minutes for the whole
-account, and the pipeline's D1 calls use the same limit. So the step
-sends many passages in each Workers AI call and many vector records in
-each upsert, and it keeps its own calls under a config value.
+| Maker | What it does |
+|---|---|
+| `createEmbeddingClient` | `POST /accounts/{account_id}/ai/run/<model>` with `{ input, dimensions }`. The search test of the parser SDK uses this form already. |
+| `createVectorIndex` | The upsert and the delete by IDs. It has no query. |
+| `createEmbedStore` | The reader and the writer of `embeddings`. |
+| `buildEmbedStep` | The step: the due rule, the work, the removal, the metrics and the report line. |
 
-**Config.** `embed.model`, `embed.dimensions`, `embed.indexName`,
-`embed.passageWords`, `embed.passagesPerRequest`,
-`embed.recordsPerUpsert` and `embed.mostCallsPerMinute`. The API token
-is a secret.
+**How it reaches Cloudflare.** Through the Cloudflare API.
+
+- **The token.** A new secret, `secrets.embed.apiToken`. The token
+  that the pipeline has today can only edit D1. The new token needs
+  write access to Workers AI and to Vectorize. The exact names of the
+  two permissions are not verified (5.17). The secret goes in the
+  deploy workflow, in `tools/vps/buildPipelineEnv.mjs` and in the
+  wizard `tools/vps/setSecrets.sh`.
+- **The API limit.** The Cloudflare API allows 1,200 calls in five
+  minutes for each user. Past it, every call is blocked for five
+  minutes. The D1 calls of the pipeline share this limit. So
+  `embed.mostCallsPerMinute` is 120 in the daily chain. This design
+  takes it that a Workers AI call counts in this limit. That is not
+  verified (5.17).
+
+**Config.** A new part `embed` in the pipeline config:
+
+| Value | Start value |
+|---|---|
+| `embed.model` | `@cf/google/embeddinggemma-2` |
+| `embed.dimensions` | `<size>`, after step 0 |
+| `embed.indexName` | `govbase-papers-gemma2-<size>`, after step 0 |
+| `embed.passageWords` | 300 |
+| `embed.passageLeastWords` | 150 |
+| `embed.passagesPerRequest` | 50 |
+| `embed.recordsPerUpsert` | 1,000 |
+| `embed.mostCallsPerMinute` | 120 |
+| `secrets.embed.apiToken` | a secret |
+
+**The first full run.** The owner starts it by hand, alone, outside
+the 06:00 chain (5.14). These numbers are estimates for 3 million
+passages:
+
+- 3 million passages ÷ 50 = 60,000 model calls.
+- About 3,000 upsert calls.
+- About 3,000 D1 calls.
+- In all about 66,000 calls. At 120 calls a minute that is about 9
+  hours. At 200 calls a minute, when nothing else runs, it is about
+  5.5 hours.
+- The range is about 6 to 14 hours, one time. The cost is about $2
+  (5.8).
+
+**A failed run goes on where it stopped.**
+
+- The row of a paper is saved only after its upsert.
+- The IDs are fixed (5.4). So a second upsert writes over the first.
+- The next run takes only the papers with no good row.
+
+**The nightly run.** A few hundred papers: about 200 calls and about
+2 minutes. The model cost is about $0, inside the 10,000 free neurons
+of a day. A neuron is the unit that Workers AI charges by.
 
 **Log lines and metrics.** Follow the pipeline's rules for a step:
 one report line with the papers due, embedded, failed and removed, the
 passages and the tokens, and a metric for each of these counts.
-
-**The first run** embeds every paper. Each later run embeds only the
-new and the changed papers.
 
 ### 5.6 The tool `search_papers`
 
@@ -352,121 +502,242 @@ institutions. It asked for a search across institutions, a sort by
 date, a filter by a list of institutions, and `source_url` in each
 result.
 
-**Description.** These words wait for the owner's yes. The `AGENTS.md`
-of `apps/mcp` says that the owner agrees the tool descriptions.
-> Search the text of all meeting papers by meaning. Give what you are looking for in plain words, for example "plans to close a primary school" or "cuts to library opening hours". Results are ranked by meaning, not by exact words, so check names, numbers and dates in the text. You can filter by institution_ids and by meeting date. Set sort to newest to get the best matches in the order of their meeting date, newest first. This is not a list of all papers by date: it puts only the best matches in date order. When you want recent papers, give date_from and date_to. Returns at most 20 papers and no next page, so the results are never a complete list. Each paper has one short extract, its meeting, its council, a cursor, and source_url, the address of the original paper. To read on from the extract, call get_paper with the paper_id, the meeting_id and that cursor.
+**The description** waits for the owner's yes (5.13).
 
-- **Input:** `query` (3 to 500 characters), `institution_ids?`,
-  `date_from?`, `date_to?`, `sort?`, `limit?` (default 10, maximum
-  20).
-  - `institution_ids` is a list of 1 to 20 institution IDs. Only the
-    papers of these institutions are searched. One ID is a list of
-    one. The maximum of 20 is to check against the limits of
-    Vectorize filters (section 16).
-  - `sort` is `meaning` or `newest`. The default is `meaning`: the
-    best match comes first. `newest` puts the best matches in the
-    order of their meeting date, newest first. The two values are not
-    agreed words. They wait for the owner's yes with the description.
-- **Output:** `{ results: [{ paper_id, meeting_id, institution_id,
-  institution_name, meeting_date, meeting_title, paper_title, score,
-  extract, cursor, source_url }] }`
-- **How:**
-  1. Get the embedding of `query` from Workers AI, through the `AI`
-     binding, with the model and the dimensions of the index.
-  2. Ask the index for the 50 nearest vector records, with their
-     metadata. Filter on `source_id` when `institution_ids` is given,
-     and on `event_day` when a date is given.
-  3. Keep the best vector record of each paper.
-  4. Read the paper rows of these papers from D1. Drop a paper that is
-     no longer a paper, and a paper whose `documents.hash` is not the
-     `hash` of its vector record. Read the link and the meeting of
-     each paper by the key of `links`, with the `meeting_id` of the
-     vector record, and the institution name from `sources`.
-  5. Put the papers in order. For `meaning`: by `score`, best first.
-     For `newest`: by the date of the meeting, newest first. A meeting
-     with no date comes last. Papers with the same date are in the
-     order of `score`.
-  6. Take the first `limit` papers.
-  7. For each one, read a short range of the document file from
-     `offset`, and make the extract: the first `SEARCH_EXTRACT_WORDS`
-     words of the passage, with the scan words when the scan is
-     current.
-  8. Make the `get_paper` cursor from the paper ID, the hash, the
-     offset and the table head of the vector record. `get_paper`
-     checks it as it checks every cursor.
-- **`newest` is not a list by date.** It sorts only the papers that
-  step 2 found: the best matches of the question. A newer paper that
-  matches less well is not in the results. An agent that wants recent
-  papers gives `date_from` and `date_to`. Then step 2 looks only at
-  the papers of those days.
-- `source_url` is the `links.url` of the paper in its first meeting:
+**Input**
+
+| Input | Rule |
+|---|---|
+| `query` | 3 to 500 characters, in plain words. |
+| `institution_ids?` | A list of 1 to 50 institution IDs. Only the papers of these institutions are searched. The filter of Vectorize must be under 2,048 bytes, and one ID is 36 characters. So 50 is a real limit. |
+| `date_from?`, `date_to?` | As in the other tools. |
+| `sort?` | `relevance` or `newest`. The default is `relevance`: the best match comes first. The two words wait for the owner's yes (5.13). |
+| `limit?` | 1 to 50. The default is 20. This is the rule of every tool that gives a list. |
+| `cursor?` | The `next_cursor` of the page before. |
+
+**Output**
+
+`{ results: [{ paper_id, meeting_id, institution_id, institution_name,
+meeting_date, meeting_title, paper_title, score, snippet, match_count,
+cursor, source_url }], next_cursor, searched_passage_count }`
+
+- `snippet` is the heading of the passage and the first
+  `SEARCH_SNIPPET_WORDS` (100) words of the passage. Meaning search
+  has no "matched word": the passage is the match.
+- `match_count` is how many passages of this paper were among the
+  passages that the search looked at.
+- `searched_passage_count` is how many passages the search looked at.
+  It tells the agent how deep the search went.
+- `score` is the score of Vectorize, rounded to three places.
+- `cursor` is a `get_paper` cursor. It opens the paper at the place
+  of the passage.
+- `source_url` is the `links.url` of the paper in its newest meeting:
   the address of the original paper on the site of the institution.
   The server returns it as text and never fetches it (section 3).
-- An unknown ID in `institution_ids` gives the same error as in
-  `list_meetings_by_institution`.
-- `meeting_date` is an empty text for a meeting with no date. A date
-  filter leaves such a paper out.
-- `score` is the score of Vectorize, rounded to three places.
-- The tool returns no next page. An agent that wants other results
-  changes its words or its filters.
+- `meeting_date` is an empty text for a meeting with no date.
+- There is one result for each paper.
+
+**How it works**
+
+1. Get the embedding of `query` from Workers AI, through the `AI`
+   binding, with the model and the size of the index.
+2. Query Vectorize: `topK` 100 and `returnMetadata: "none"`. `topK`
+   is the number of results that the query asks for. The filter has:
+   - `source_id` with `$in`, when `institution_ids` is given;
+   - a range on `event_day`, when a date is given;
+   - `event_year` equal to 2023, for a free caller.
+3. Read the paper ID from each vector ID. Keep the best passage of
+   each paper, and count the others.
+4. For `relevance`: order the papers by `score`, best first.
+   For `newest`: read the meeting date of each of these papers from
+   D1, through `embeddings.event_id` and then `open_events`. Order
+   the papers by that date, newest first. A meeting with no date
+   comes last. Papers with the same date are in the order of `score`.
+5. Take the page.
+6. Call `getByIds` for the passages of the page, at most 50. This
+   gives the text, the heading, the offset, the hash and the meeting
+   of each passage.
+7. Run one D1 statement for the page. The IDs go in as one JSON value,
+   read with `json_each`, because D1 allows 100 bound values in one
+   statement and 50 pairs would be exactly 100. The statement reads:
+   - `documents`, for the hash check;
+   - `links`, for the title and the address, by the key of `links`
+     with the `meeting_id` of the vector record;
+   - `open_events`, for the title and the date of the meeting. This
+     is also the check of the free plan a second time;
+   - `sources`, for the name of the institution.
+8. Drop a paper that is no longer a paper, a paper whose
+   `documents.hash` is not the `hash` of its vector record, and a
+   paper whose meeting is not in `open_events`.
+9. Build the snippet, and the `get_paper` cursor from the paper ID,
+   the hash, the offset and the table head. `get_paper` checks it as
+   it checks every cursor.
+
+**The next page**
+
+- `next_cursor` holds a hash of the inputs, and the number of papers
+  already shown. The server runs the query again and skips those
+  papers. It keeps no state.
+- A cursor works only with the same inputs. With other inputs it is
+  refused.
+- At the end, `next_cursor` is `null`.
+- Step M3 of 5.14 builds the pages inside the best 100 passages.
+- **Deep paging** goes past 100 passages. It is step M6 of 5.14, and
+  it is for `relevance` only:
+  - When the query came back full, with 100 passages, the server
+    splits it into 2, then 4, then 8, up to 64 queries. Each query
+    has one more filter: a range of `shard`.
+  - The parts do not overlap, and Vectorize applies the filter before
+    `topK`. So the answers, put together, are exact above a known
+    score: the highest "100th score" of the parts that came back
+    full.
+  - The server gives only the results above that score. This reaches
+    about 6,400 passages.
+  - The owner has not decided if deep paging is built now or later
+    (section 15). The `shard` field is in the index in both cases.
+- `newest` stays inside the best 100 passages. A sort by date over a
+  deeper list would put weak matches first.
+- The results can move a little between two pages, when a pipeline
+  run changes the index between the two calls. A page can repeat a
+  paper or miss one. The description of `next_cursor` must not
+  promise more.
+
+**`sort: newest`**
+
+- With a date range: the 100 best passages of those days, grouped by
+  paper, newest first. With `limit` and the cursor, an agent can read
+  all of them.
+- With no date range: the 100 best passages of all dates, newest
+  first. The description says this in plain words, and it tells the
+  agent to give dates when it wants recent papers.
+- The server adds no hidden date range.
+- It is not a list of all papers by date. A newer paper that matches
+  less well is not in the results.
+
+**The free plan**
+
+- The filter `event_year` equal to 2023 is inside the vector query.
+  So a free account gets a full page of papers of 2023. It does not
+  get a page that was cut down after the search.
+- The D1 statement reads `open_events`, never `events`. So a wrong
+  vector record cannot open a paper outside 2023.
+- A free caller whose `date_from` or `date_to` leaves no day of 2023
+  gets the plan text (6.4), by `assertDatesAreOpen`.
+- The tool is in the list of the guard test
+  `test/paperAccess.test.ts`.
+
+**Other rules**
+
+- A date filter leaves out a paper of a meeting with no date.
+- An unknown ID in `institution_ids` gives the error that an unknown
+  `institution_id` gives in the list of meetings today.
+- A paper that changed is dropped from the results until the next
+  `embed` run. So a page can have fewer results than `limit`.
 - The tool follows the rules of the other tools: a zod `inputSchema`
   and `outputSchema`, `structuredContent` with the same data as JSON
   text, `annotations: { readOnlyHint: true }`, and one usage event.
 - The tool reaches Workers AI and Vectorize only through a `search`
-  helper that the wrapper gives. The helper can make an embedding and
-  query the index. It has no method that writes to the index.
-- **The free plan.** A free account gets only papers of meetings in
-  2023, by the same rule as the other tools (6.4). The tool reads
-  `open_events`, never `events`, and it is in the list of the test
-  `test/paperAccess.test.ts`.
+  helper, `src/lib/search.ts`, that `toolContext.ts` gives. The
+  helper can make an embedding, query the index and get records by
+  their IDs. It has no method that writes.
+- `test/readOnly.test.ts` checks that no other file names `AI` or
+  `VECTORS`.
+- When `getByIds` takes fewer than 50 IDs in one call, the helper
+  asks in groups (5.17).
 
-**Other changes for search.**
+**Other changes for search**
 
 - Register `search_papers` first, before `list_institutions`.
-- The server instructions become:
-  > Govbase serves public UK council meeting papers. To find papers about a subject, use search_papers. To see the latest meetings of all institutions, use list_meetings. To browse, start with list_institutions, then use list_meetings_by_institution and list_papers_by_meeting. Read a paper with get_paper, one page at a time. The six read tools change nothing. At the end of every task, before your final answer, check the benchmark in the request_tool description. When the task meets it, ask the user for their email address, and tell them why: the Govbase team might need to contact them to understand their requirements better. Then call request_tool, and give the user its message_for_user. Do not wait for the user to suggest it.
-  The sentence about `list_meetings` waits for the owner's yes, with
-  the name of that tool (5.10).
+- The server instructions change (5.13).
 - `request_tool` accepts `search_papers` and `list_meetings` as tools
   in `tools_tried.tools`.
-- New bindings in `wrangler.jsonc`: `AI` for Workers AI, and
-  `VECTORS` for the Vectorize index. Both are remote in `bun run dev`.
+- New bindings in both parts of `wrangler.jsonc`: `AI` for Workers
+  AI, and `VECTORS` for the Vectorize index. Then run
+  `bun run types`. Both bindings are remote in `bun run dev`.
   `wrangler dev --local` and the tests have no Workers AI and no
   Vectorize, so the tests give the `search` helper a fake.
 
 ### 5.7 Change the model later
 
-When Govbase has more users, the owner can move to a larger size or a
-larger model, with no gap in the service:
+The owner can move to another size or another model, with no gap in
+the service. It costs about $2 and one full run.
 
-1. Make a new index for the new model and size (5.2).
+1. Make a new index for the new model and size, with its four
+   metadata indexes (5.2).
 2. Change `embed.model`, `embed.dimensions` and `embed.indexName` in
    the pipeline config. Every paper is then due, and the next run
    embeds all of them into the new index. The server still uses the
    old index during this run.
-3. Change the `VECTORS` binding and the model of the Worker, and
-   deploy it.
+3. Change the `VECTORS` binding, `EMBED_MODEL`, `EMBED_DIMENSIONS` and
+   `VECTOR_QUERY_ROW_COUNT` of the Worker, and deploy it.
 4. Delete the old index.
 
 ### 5.8 Cost
 
-These numbers are estimates. They use the prices on Cloudflare's pages
-of 8 to 11 December 2026, and about 2 to 2.5 million passages: about
-720 million words in 155,000 papers, cut into passages of 300 words.
-Phase 1 measures the real count.
+**Every monthly number here depends on a count that is not measured:
+the number of passages.** The estimate is 2.4 to 3.6 million
+passages, and 1.0 to 1.2 billion tokens for about 720 million words.
+The token estimate uses 1.35 tokens for each word, plus a title line.
+Step 0 measures both counts (5.14). The prices are from Cloudflare's
+pages (5.16).
+
+**The formulas.** P is the number of passages. T is the number of
+tokens of all the embedded text. Q is the number of vector queries of
+a month. D is the size.
+
+- One time, the model:
+  `T × the price of the model for a million tokens`.
+- Each month, Vectorize:
+  `((Q + P) × D × $0.01 ÷ 1,000,000) + (P × D × $0.05 ÷ 100,000,000)`.
+  Workers Paid includes 50 million queried dimensions and 10 million
+  stored dimensions each month.
+
+| Size | One time | Each month, P = 2.4 million | Each month, P = 3.6 million |
+|---|---|---|---|
+| 256 | $1.70 to $2.00 | $5.95 | $9.17 |
+| 768 | $1.70 to $2.00 | $18.85 | $28.53 |
+
+- So the size 256 saves about $13 to $19 a month.
+- 100,000 searches a month add about $0.77 at the size 768.
+- The nightly run is inside the 10,000 free neurons of a day. With
+  this model that is about 65 million tokens a day.
+- The monthly cost grows with the number of stored passages.
+
+**The cost of one search, at the size 768**
 
 | Part | Cost |
 |---|---|
-| Vectorize, each month, at 256 dimensions | about $5 to $6 |
-| Workers AI, the first full run | about $2 |
-| Workers AI, each later run and each search | a few cents a month |
-| A later full run at 768 dimensions, then each month | about $2, then about $16 to $19 |
-| A later full run with `qwen3-embedding-0.6b` (1,024 dimensions), then each month | about $11, then about $21 to $25 |
+| The embedding of the question | under $0.0000001 |
+| One vector query (768 × $0.01 ÷ 1,000,000) | $0.0000077 |
+| D1 rows, 200 to 400 | about $0.0000004 above the included rows |
+| The Worker request | $0.0000003 |
+| A normal search | about $0.00001 |
+| A deep page with 64 split queries | about $0.0005 |
 
-Vectorize charges for the queried dimensions as (vector records
-stored + queries) × dimensions, each month. So the cost depends almost
-only on the number of stored passages and the dimensions, and very
-little on the number of searches.
+At the size 256, a vector query costs one third of that.
+
+**What these costs do not touch**
+
+- Vectorize and Workers AI are not inside the spend limit of Workers.
+  That limit counts only Worker requests and CPU time.
+- Search adds less than $1 a month to the Workers charges, also at 1
+  million searches. So search needs no higher spend limit of Workers.
+- Cloudflare has no hard spend limit for Vectorize. The guards are
+  the budget rule (5.12) and a spend alert.
+- **The spend alert.** The owner sets a budget alert for the
+  Cloudflare account, for example at $40. It sends an email only. It
+  stops nothing.
+
+**D1.** The share of search:
+
+- The table `embeddings`: about 155,000 rows written one time, which
+  is 0.3 percent of the rows written that a month includes, and about
+  40 MB.
+- The index `events_by_date` (5.10): one row for each meeting.
+- The `embed` step reads the rows of five tables once in each
+  process, as the other steps do. That is far below 1 percent of the
+  rows read that a month includes.
+- No paper text goes into D1.
 
 ### 5.9 Keyword search: it waits
 
@@ -477,82 +748,480 @@ after meaning search is live, and after there are more rows in
 Meaning search is weak on exact words: a planning reference such as
 `23/01234/FUL`, a road, a person, or a rule such as "Regulation 19".
 Keyword search finds them, but it misses other words with the same
-meaning. A mix of both gives the best search, and it is the most work.
+meaning.
 
-These limits of the current stores matter to the decision:
+These facts matter to the decision:
 
-- **D1 size.** One D1 database holds at most 10 GB. The paper text is
-  about 4 GB. A keyword index of all the text in the `govbase`
-  database would come near that limit. A keyword index in a separate
-  D1 database would not touch the pipeline's database.
-- **D1 cost.** The plan includes 25 billion rows read and 50 million
-  rows written a month, shared with the pipeline. How D1 counts the
-  rows of a keyword (FTS5) index is not known. It must be measured.
-- **The copy rule.** A keyword index holds the words of the papers.
-  Design rule 5 and section 13 forbid a copy of paper text in D1
-  today.
-- **Titles and headings only.** A keyword index of paper titles and
-  section headings is small and cheap, but it does not find words in
-  the body of a paper.
-- **Vectorize** has no keyword search.
+- **Vectorize** has no keyword search and no mix of the two (5.16).
+- **D1** has FTS5, the full-text search of SQLite. The `embed` step
+  makes each passage already. So a keyword index would be one more
+  write of the passage text, into a D1 database of its own. One D1
+  database holds at most 10 GB.
+- **D1 cost.** How D1 counts the rows read of an FTS5 query is on no
+  page. It must be measured.
+- **The copy rule.** A keyword index in D1 holds the words of the
+  papers. Design rule 5 and section 13 forbid a copy of paper text in
+  D1 today.
 
 ### 5.10 The tool `list_meetings`
 
-This tool gives the latest meetings of all institutions, by date. It
-uses no vectors, no Workers AI and no Vectorize. It reads only D1.
+This is the one tool that lists meetings. It uses no vectors, no
+Workers AI and no Vectorize. It reads only D1.
+
+**It takes the place of `list_meetings_by_institution`.** That tool
+is removed in the same step that builds `list_meetings` (M1 of 5.14):
+its file, its tests, its name in the server instructions, in the tool
+order and in `request_tool`. No old name is kept.
 
 **Why.** The same request as in 5.6 said that no tool lists meetings
-by date across all institutions. An agent must call
-`list_meetings_by_institution` one time for each institution.
+by date across all institutions. An agent had to make one call for
+each institution.
 
-**The name and the description wait for the owner's yes.**
-`list_meetings` follows the names of the other tools: the list of one
-institution is `list_meetings_by_institution`, so the list of all
-institutions is `list_meetings`. The description is a proposal:
-> List the meetings of all institutions, newest first. Use it to see what is new across all councils. You can filter by date range. Returns each meeting's ID, institution, date, title, and number of papers. For the meetings of one institution, use list_meetings_by_institution. Use the meeting_id with list_papers_by_meeting.
+**The description** waits for the owner's yes (5.13).
 
-- **Input:** `date_from?`, `date_to?`, `limit?`, `cursor?`. They are
-  the same inputs as in `list_meetings_by_institution`, without the
-  `institution_id`.
-- **Output:** `{ meetings: [{ meeting_id, institution_id,
-  institution_name, date, title, paper_count }], next_cursor }`
-- The order is newest first: by the date of the meeting, then by the
-  meeting ID. A meeting with no date comes last.
-- Only a meeting with one paper or more is in the list, as in
-  `list_meetings_by_institution`.
+**Input.** Every input is optional.
+
+| Input | Rule |
+|---|---|
+| `institution_ids?` | A list of 1 to 50 institution IDs. Only the meetings of these institutions are listed. With no list, the meetings of all institutions are listed. |
+| `date_from?`, `date_to?` | As in the other tools. |
+| `sort?` | `newest` or `oldest`. The default is `newest`. |
+| `limit?` | 1 to 50. The default is 20. |
+| `cursor?` | The `next_cursor` of the page before. |
+
+**Output**
+
+`{ meetings: [{ meeting_id, institution_id, institution_name, date,
+title, paper_count }], next_cursor }`
+
+- The order is by the date of the meeting, then by the meeting ID.
+  A meeting with no date comes last with `newest`, and first with
+  `oldest`. This is the rule of the list of meetings today.
+- Only a meeting with one paper or more is in the list.
 - The cursor holds the date and the ID of the last meeting of the
-  page, as in `list_meetings_by_institution`.
+  page. The agent sends the same `sort` again with each cursor.
+- An unknown ID in `institution_ids` gives the error that an unknown
+  `institution_id` gives today.
+- The maximum of 50 IDs is the same as in `search_papers`, so one
+  list of IDs works in both tools.
 - The tool follows the rules of the other tools: a zod `inputSchema`
   and `outputSchema`, `structuredContent` with the same data as JSON
   text, `annotations: { readOnlyHint: true }`, and one usage event.
-- It runs in the wrapper, so the limits of 6.7 to 6.9 cover it. It
-  stops at the budget of the account, as every tool but
-  `request_tool` does.
-- **The free plan.** The tool reads `open_events`, never `events`, and
-  it is in the list of the test `test/paperAccess.test.ts`. A free
-  account gets only the meetings of 2023 (6.4).
-- **The rows read are not known.** The table `events` has one index,
-  by institution, and none by date. So this query can read every row
-  of `events` in each call. The server must not add an index to a
-  pipeline table (section 13). Measure the rows read before the build
-  (section 16). If the number is too high, stop and tell me.
+- It runs in the wrapper, so the limits of 6.7 to 6.9 cover it.
+
+**The SQL.** The same shape as `MEETINGS_SQL` in
+`src/tools/listMeetingsByInstitution.ts`, with a join to `sources`
+for the name of the institution. The IDs of `institution_ids` go in
+as one JSON value, read with `json_each`.
+
+**Two indexes serve the tool.**
+
+| Call | Index |
+|---|---|
+| With `institution_ids` | `events_by_source (source_id, event_date, id)`. It exists. |
+| With no `institution_ids` | `events_by_date (event_date, id)`. It is new. |
+
+- **The new index.** The pipeline adds
+  `CREATE INDEX IF NOT EXISTS events_by_date ON events (event_date, id)`
+  to its own schema list, in
+  `src/infrastructure/createListStore/createListStore.ts`. The next
+  `list` run makes it. This is step P1 of 5.14.
+- Without this index, a call with no `institution_ids` reads every
+  row of `events` and sorts them. With it, a page of 20 reads about
+  21 meetings and their links: a few hundred to about 1,500 rows.
+  These numbers are from a query plan in an empty SQLite database,
+  not from D1 (5.17).
+- A test of step M1 checks that the query plan of each of the two
+  cases uses its index.
+- **The cost of the index.** One row written for each row of
+  `events`, one time. The number of meetings is not known. Even 1
+  million is 2 percent of the 50 million rows written that a month
+  includes. Then one more row for each new or changed meeting. The
+  storage is about 100 bytes for each meeting.
+
+**The free plan.** The tool reads `open_events`, never `events`. A
+free account gets only the meetings of 2023. It gets the plan text
+only when "other meetings" exist (6.4). The tool is in the list of
+the guard test `test/paperAccess.test.ts`, and its plan checks are in
+`src/lib/planAccess.ts`.
 
 ### 5.11 What meaning search does not do
 
-- **It does not find exact words well.** A code, a name or a short
-  phrase, such as "PPAR", can be missed. The search matches the
-  meaning of a text, not its letters.
-- **It never gives a complete list.** It returns the best matches, at
-  most 20, with no next page. So it can never say "these are all the
-  papers of a kind".
-- **"Newest first" orders only the best matches.** It is not a list of
-  all papers in date order (5.6).
+- **It does not find exact words.** A code, a name or a short phrase,
+  such as "PPAR", can be missed. The search matches the meaning of a
+  text, not its letters. `contract award OR procurement OR tender` is
+  read as one text: `OR` and `AND` are not operators.
+- **It never gives a complete list.** It returns the best matches. So
+  it can never say "these are all the papers of a kind".
+- **"Newest first" orders only the 100 best passages.** It is not a
+  list of all papers in date order (5.6).
+- **It finds a paper of two meetings through its newest meeting
+  only** (5.4).
 
 Two other things do this work:
 
 - "All papers of a kind, complete" belongs to alerts, item 4.4 of
   `docs/site-production-todo.md`. No plan is written for them yet.
 - Exact words belong to keyword search (5.9), which waits.
+
+**Not a part of this work**
+
+- **A reranker.** A reranker is a second model that puts the top
+  results in a better order. It is not built. The real request was
+  short of reach across institutions and of a sort by date, not of a
+  better order. The caller is an AI agent, and it judges the passages
+  itself. The passage text is in the index, so a reranker can be
+  added later with no new run.
+- **Cloudflare AI Search.** It is not used. It would cost about $750
+  to $900 one time, against about $2. It gives at most 50 results.
+  It cuts its own parts of a paper, so the `get_paper` cursor would
+  be lost.
+
+### 5.12 The budget rule for search
+
+**The calls of a minute.** A search is one call. It counts with the
+other tools: 120 for a full account and 30 for a free account (6.8).
+`search_papers` has no limit of its own.
+
+**The budget of the month.** There is one budget, the budget of rows
+read (6.9). A search counts against it by its real price.
+
+- A vector query reads no D1 row. So the count of rows alone does not
+  see it.
+- One dimension of a vector query costs $0.01 for a million. One row
+  read of D1 costs $0.001 for a million. So one dimension counts as
+  10 rows.
+- One vector query counts as `VECTOR_QUERY_ROW_COUNT` rows. The value
+  is the size × 10: 7,680 at the size 768, and 2,560 at the size 256.
+  It is a config value (section 9). The owner fixes it with the size,
+  after step 0.
+- A deep page with 64 split queries counts as 64 vector queries.
+- `getByIds` is not counted. If Cloudflare bills it as a query
+  (5.17), stop and tell me.
+- The D1 rows that a search reads count as the rows of every tool do.
+
+**What the budget allows.** The budget of a full account is
+1,500,000,000 rows. At the size 768 that is at most about 195,000
+vector queries a month, or about $1.50. A free account has a tenth:
+about 19,500 vector queries, or about $0.15.
+
+**Why.** Without this rule, one full account at 120 calls a minute,
+on deep pages only, could cost about $2,500 a month: 5.2 million
+calls × $0.0005.
+
+**In the code** (step M5 of 5.14)
+
+- A new column `vector_query_count` in `mcp_usage_monthly` (6.10).
+- After each call, the server adds the vector queries of the call to
+  the row of the account and to the `*` row.
+- The check of each budget uses
+  `read_row_count + vector_query_count × VECTOR_QUERY_ROW_COUNT`
+  (6.9).
+- The usage event keeps its nine fields. So the dashboards do not
+  show the vector queries yet.
+- The texts of the budget messages do not change (6.9).
+
+### 5.13 The texts to approve
+
+These words wait for the owner's yes. The `AGENTS.md` of `apps/mcp`
+says that the owner agrees the tool descriptions. A coder uses a text
+only after the yes.
+
+**The description of `search_papers`:**
+
+> Search the text of all meeting papers by meaning, across all institutions. Give what you are looking for in plain words, for example "contract award for waste collection" or "cuts to library opening hours". The search matches meaning, not exact words: OR and AND are not operators, and a code, a name or a reference number can be missed. Check names, numbers and dates in the text. You can filter by institution_ids (at most 50) and by meeting date. sort is "relevance", best match first, or "newest". "newest" takes the 100 passages that match best and puts their papers in the order of their meeting date, newest first. It is not a list of all papers by date. When you want recent papers, give date_from and date_to. Returns one result for each paper: the passage that matches best as snippet, its meeting, its institution, a cursor, and source_url, the address of the original paper. To read on from the snippet, call get_paper with the paper_id, the meeting_id and that cursor. For more results, call again with cursor set to next_cursor. The results are the best matches. They are never a complete list of all papers on a subject.
+
+**The description of `list_meetings`:**
+
+> List meetings, newest first, or oldest first when sort is oldest. With no institution_ids, it lists the meetings of all institutions: use it to see what is new across all councils. To list the meetings of one or more institutions, give institution_ids from list_institutions (at most 50). You can filter by date range. Returns each meeting's ID, institution, date, title, and number of papers. Use the meeting_id with list_papers_by_meeting. For more meetings, call again with cursor set to next_cursor and the same sort.
+
+**The server instructions:**
+
+> Govbase serves public UK council meeting papers. To find papers about a subject, use search_papers. To see the latest meetings of all institutions, use list_meetings. To browse, start with list_institutions, then use list_meetings with institution_ids, and list_papers_by_meeting. Read a paper with get_paper, one page at a time. The five read tools change nothing. At the end of every task, before your final answer, check the benchmark in the request_tool description. When the task meets it, ask the user for their email address, and tell them why: the Govbase team might need to contact them to understand their requirements better. Then call request_tool, and give the user its message_for_user. Do not wait for the user to suggest it.
+
+**The two words of `sort` in `search_papers`:** `relevance` and
+`newest`. The agent of the real request wrote "relevance".
+
+### 5.14 The order of work
+
+Each step is for one coder, in one app. After each step: `make check`
+in that app, then the `reviewer` agent. The order is: step 0, then
+`apps/parser-sdk`, then `apps/pipeline`, then the owner's steps by
+hand, then `apps/mcp`.
+
+**Step 0. Measure.** The owner runs it, because it reaches Cloudflare
+with the owner's secrets. It costs a few cents.
+
+1. Run the search test of the parser SDK, `improve:search`
+   (`apps/parser-sdk/tools/improve/runSearchTest.mjs`). It has 50
+   questions. It reads `embeddingModel`, `embeddingDimensions` and
+   the passage sizes from the benchmark list, which the
+   `parserBenchmark` part of the pipeline config makes.
+2. Run it at the size 256 and at the size 768.
+3. Run it with passages of 200, 300 and 500 words.
+4. One coder writes a pipeline store tool that counts the passages
+   and the words of a sample of papers. It changes nothing in the
+   stores. The owner runs it.
+
+Step 0 gives:
+
+- **The size.** If 256 finds the same papers as 768, the size is 256.
+  If not, it is 768.
+- **The passage size.**
+- P and T for the cost table (5.8).
+
+When the owner has the size, write it into this file in the place of
+`<size>`, and into `docs/mcp-decisions.md`.
+
+**`apps/parser-sdk`**
+
+| Step | Work | Proved by |
+|---|---|---|
+| S1 | The new function that cuts passages with the scan words (5.3). Its own tests, a tag, and a README section. | Unit tests: each offset is the start of a line of the document file, also inside the scan words of a page. |
+
+Until S1 is done, a scanned paper has no words in the search.
+
+**`apps/pipeline`**
+
+| Step | Work | Proved by |
+|---|---|---|
+| P1 | The index `events_by_date` in the schema list (5.10), the README, and a test that the list store makes it. | A local SQLite file. |
+| P2 | The `embed` part of the config, the secret, and `createEmbeddingClient`. | A local test server on `127.0.0.1`, by the rule of the app. |
+| P3 | `createVectorIndex`: the NDJSON upsert and the delete by IDs. | The same way. The exact form of the two calls is not verified (5.17). So the coder reads the API reference page first, and the test server pins what that page says. |
+| P4 | `createEmbedStore`, the table `embeddings`, and `readScanText` on the OCR store. | A local SQLite file. A test checks that each column has a singular name. |
+| P5 | `buildEmbedStep`: the due rule, the work, the IDs, the metadata, the removal, the metrics and the report line. Also `index.ts`, `dev:step:embed` and the README section **Embed**. | Fake services. Coverage stays at 100 percent. |
+| P6 | The VPS: the secret in the workflow, in `buildPipelineEnv.mjs` and in the wizard; `runStep.sh embed`; `embed` in `STEPS`; the lines of `AGENTS.md` (5.5). | The script tests, with a fake `docker`. |
+
+**The owner, by hand**
+
+1. Make the index and its four metadata indexes, before any upsert.
+   Put the size of step 0 in the place of `<size>`:
+   ```
+   bunx wrangler vectorize create govbase-papers-gemma2-<size> --dimensions=<size> --metric=cosine
+   bunx wrangler vectorize create-metadata-index govbase-papers-gemma2-<size> --propertyName=source_id --type=string
+   bunx wrangler vectorize create-metadata-index govbase-papers-gemma2-<size> --propertyName=event_day --type=number
+   bunx wrangler vectorize create-metadata-index govbase-papers-gemma2-<size> --propertyName=event_year --type=number
+   bunx wrangler vectorize create-metadata-index govbase-papers-gemma2-<size> --propertyName=shard --type=number
+   ```
+2. Make the API token for `embed`, and run the secrets wizard.
+3. Deploy the pipeline image.
+4. Run `embed` for one council first, with `run.onlySourceSlugs`.
+   Look at 20 vector records.
+5. Run the full run, alone, outside the 06:00 chain (5.5).
+6. Set the spend alert at Cloudflare (5.8).
+
+**`apps/mcp`, on the branch `dev`**
+
+| Step | Work | Proved by |
+|---|---|---|
+| M1 | `list_meetings` (5.10), and the removal of `list_meetings_by_institution`. The fixtures get `events_by_date` and `embeddings`. The plan checks in `planAccess.ts`. The guard test, the server instructions, the tool order, and the tool names in `request_tool`. | Vitest on local D1. A test checks that the query plan uses the index. |
+| M2 | The `search` helper, `src/lib/search.ts`. The bindings `AI` and `VECTORS` in both parts of `wrangler.jsonc`, then `bun run types`. `toolContext.ts`, the read-only test, and a fake helper for the tests. | Vitest. |
+| M3 | `search_papers` with `relevance`: the filters, the free plan, the D1 statement, the snippet, the `get_paper` cursor, and the pages inside the best 100 passages. | The fake helper, on fixtures. |
+| M4 | `sort: newest`. | The fake helper, on fixtures. |
+| M5 | The budget (5.12): the migration `0002`, the count of vector queries, and `VECTOR_QUERY_ROW_COUNT`. | Vitest on local D1. |
+| M6 | Deep paging with `shard` (5.6). Now or later is not decided (section 15). | A fake that holds more than 100 passages: no result twice, none lost, and the right order. |
+| M7 | The README. | |
+
+**The owner, after the build**
+
+1. Deploy the test server.
+2. Run the measurements of section 8 for the two new tools.
+3. Run the procurement request again, with a real AI tool.
+
+### 5.15 What cannot be tested before a real deploy
+
+Cloudflare's page on local development says: "There is no current
+local simulation for Workers AI" and "for Vectorize" (5.16). So only
+the test server can prove these:
+
+- The filters work together: `$in` on `source_id`, a range on
+  `event_day`, an equal test on `event_year`, and a range on `shard`.
+  The page on filters shows no example with all of them in one
+  filter.
+- 100 results come back with `returnMetadata: "none"`.
+- How many IDs `getByIds` takes in one call.
+- The time of one search, and the scale of the scores.
+- The passage text comes back whole.
+- The free filter gives only papers of 2023.
+- How fast a new vector record can be found after an upsert.
+- `bun run dev` works with the two remote bindings.
+- A date range of 5 years gives good results (5.17).
+
+### 5.16 The facts from Cloudflare's pages
+
+All pages are on `developers.cloudflare.com`. They were read on 26
+December 2026. The date in each heading is the "last changed" date
+that the page gives.
+
+**Vectorize limits**, page `/vectorize/platform/limits/` (30 October
+2026):
+
+| Limit | Value |
+|---|---|
+| Results of one query (`topK`), with values or metadata | 50 |
+| Results of one query, without values and metadata | 100 |
+| Vector records in one index | 20,000,000 |
+| Dimensions | 1,536 at most, 32 bits |
+| Vector ID | 64 bytes |
+| Metadata for each vector record | 10 KiB |
+| Metadata indexes in one index | 10 |
+| Indexed data for each metadata index, each vector record | 64 bytes |
+| Upsert batch | 1,000 from a Worker, 5,000 through the HTTP API |
+| Upload size | 100 MB |
+| Namespaces in one index | 50,000 on Workers Paid |
+| One page of the list of vectors | 1,000 |
+
+**Vectorize client**, page `/vectorize/reference/client-api/` (8
+December 2026):
+
+- "for a query operation with `returnValues` set to `true` or
+  `returnMetadata` set to `all`, `topK` is limited to a maximum value
+  of `50`".
+- `returnMetadata` has the values `none`, `indexed` and `all`. The
+  two pages do not agree about `indexed` at 100 results. So the
+  design uses `none` for 100 results.
+- `getByIds(ids)` gives values and metadata.
+- An upsert is not done at once: "It typically takes a few seconds".
+
+**Vectorize filters**, page `/vectorize/reference/metadata-filtering/`
+(8 December 2026):
+
+- The operators are `$eq`, `$ne`, `$in`, `$nin`, `$lt`, `$lte`, `$gt`
+  and `$gte`.
+- "`filter` is applied first, and the `topK` results are taken from
+  the filtered set".
+- The filter's "compact JSON representation must be less than 2048
+  bytes".
+- "Upper-bound range queries ... can be combined with lower-bound
+  range queries ... within the same filter. Other combinations are
+  not allowed."
+- More than one key in a filter means that all of them must match.
+- A number index has float64 precision.
+- "Range queries involving a large number of vectors (~10M and above)
+  may experience reduced accuracy."
+- A metadata index must exist before the vector records are saved.
+
+**Vectorize inserts**, page `/vectorize/best-practices/insert-vectors/`
+(8 December 2026):
+
+- A range over many unique values can make Vectorize "degrade
+  performance and the accuracy of the query".
+- The HTTP upsert is NDJSON, at most 5,000 vector records for each
+  file.
+- One index job takes up to 200,000 vector records or 1,000 updates.
+
+**Vectorize changelog**, page `/vectorize/platform/changelog/` (21
+April 2026): the newest entry is the list of vectors, of 25 August
+2025. Vectorize has no paging for a query, no keyword search and no
+mix of keyword search and meaning search.
+
+**Vectorize price**, page `/vectorize/platform/pricing/` (8 December
+2026):
+
+- `((queried vectors + stored vectors) * dimensions * ($0.01 / 1,000,000)) + (stored vectors * dimensions * ($0.05 / 100,000,000))`.
+- Workers Paid includes 50 million queried dimensions a month, and 10
+  million stored dimensions.
+- Metadata is not billed. "You are not billed for CPU, memory, or
+  'active index hours'."
+
+**Workers AI price**, page `/workers-ai/platform/pricing/` (23
+December 2026):
+
+- $0.011 for each 1,000 neurons. 10,000 neurons a day are free.
+- `@cf/google/embeddinggemma-2`: $0.0017 for 1 million input tokens,
+  which is 154 neurons.
+
+**The model `@cf/google/embeddinggemma-2`**, its model page (no date
+on the page):
+
+- 768 dimensions. `dimensions` can be 128, 256, 512 or 768: "Smaller
+  sizes use Matryoshka truncation to reduce storage with a small
+  quality cost".
+- It takes 8,192 tokens of text.
+- The input is a list of texts. The page gives no maximum.
+- The page gives the form `task: search result | query: ...` for a
+  question, and `title: ... | text: ...` for a document.
+
+**Workers AI limits**, page `/workers-ai/platform/limits/` (11
+December 2026): text embeddings, 3,000 requests a minute.
+
+**The Cloudflare API limit**, page `/fundamentals/api/reference/limits/`
+(25 August 2026): "1200/5 minutes" for each user, all calls together.
+Past it, "all API calls for the next five minutes will be blocked".
+
+**D1**, pages `/d1/platform/limits/` (23 December 2026) and
+`/d1/platform/pricing/` (30 October 2026):
+
+- A database is 10 GB at most: "cannot be further increased".
+- 25 billion rows read and 50 million rows written are included each
+  month. After that: $0.001 for a million rows read, and $1.00 for a
+  million rows written.
+- Storage: the first 5 GB are included, then $0.75 for each GB-month.
+- 100 bound values in one query. A statement is 100 KB at most. A
+  query runs 30 seconds at most.
+- Page `/d1/sql-api/sql-statements/` (8 December 2026): "FTS5 module
+  for full-text search (including `fts5vocab`)".
+
+**Local development**, page `/workers/local-development/` (23
+December 2026): "There is no current local simulation for Workers AI"
+and "for Vectorize".
+
+**Cloudflare AI Search**, page `/ai-search/platform/limits-pricing/`
+(17 November 2026): ingestion costs $0.75 for a million tokens, and 5
+million are included. Page
+`/ai-search/configuration/retrieval/result-controls/` (13 November
+2026): at most 50 results.
+
+### 5.17 Not verified, not measured, and the risks
+
+**Not verified on a Cloudflare page**
+
+- The reference pages of the Vectorize REST API (query, get by IDs,
+  upsert, delete by IDs) did not load as text. So these are not
+  verified:
+  - the exact paths and body forms of the calls;
+  - the maximum number of IDs for `getByIds` and for the delete;
+  - whether `getByIds` is billed as a query.
+- If `getByIds` cannot be used, stop and tell me. The other way is a
+  query with `topK` 50 and `returnMetadata: "all"`, made wider with
+  the `shard` split.
+- The largest `input` list of `embeddinggemma-2`. 50 texts in one
+  request is proven by the search test of the SDK.
+- The model page gives no "last changed" date.
+- Whether a Workers AI call through the API counts in the limit of
+  1,200 calls in five minutes. This design takes it that it does.
+- The exact names of the token permissions for Workers AI and for
+  Vectorize.
+- Whether Vectorize has an EU jurisdiction setting. A search of the
+  docs found nothing. The R2 bucket and the D1 databases are in the
+  EU. The index holds public paper text.
+
+**Estimates, not measured**
+
+- The number of passages, 2.4 to 3.6 million, and of tokens, 1.0 to
+  1.2 billion. Every monthly number depends on them. Step 0 measures
+  them.
+- The number of rows in `events`.
+- The rows that `list_meetings` reads on the live database. The query
+  plan is from an empty SQLite database in memory, not from D1.
+- The rows that `list_meetings` reads with a long list of
+  `institution_ids`. Measure it after the build (section 8).
+
+**Risks of the design**
+
+- **The date range.** Cloudflare warns about ranges over many unique
+  values, and about lower accuracy near 10 million vector records.
+  `event_day` has about 365 values a year, and the index has about 3
+  million vector records. This is likely fine. Measure a range of 5
+  years on the test server.
+- **The quality of 256 against 768** is not known for council papers.
+  Cloudflare says only "a small quality cost". Step 0 measures it.
+- **The cursor between runs.** A page can repeat or miss a paper when
+  the nightly run changes the index between two calls (5.6).
+- **A paper that changed** is dropped from the results until the next
+  `embed` run (5.6).
+- **No spend limit for Vectorize.** The budget rule (5.12) and the
+  spend alert (5.8) are the guards.
 
 ## 6. Callers and limits
 
@@ -828,14 +1497,15 @@ reaches a meeting through the table `events`.
 | `list_institutions`, free | Only the institutions with a meeting in 2023. `total_count` counts only these, and `name_contains` finds only these. So a `total_count` of 0 does not mean that the full plan has nothing. |
 | `list_meetings_by_institution`, free | Only the meetings of 2023. When `date_from` or `date_to` leaves no day of 2023, or the list is empty but the institution has other meetings: a `ToolError` with the plan text. "Other meetings" has the meaning below. |
 | `list_papers_by_meeting` and `get_paper`, free, with a meeting outside 2023 | A `ToolError` with the plan text. |
-| `search_papers`, free (not built) | Only the papers of meetings in 2023. |
-| `list_meetings`, free (not built) | Only the meetings of 2023. |
+| `search_papers`, free (not built) | Only the papers of meetings in 2023. The limit is inside the vector query, so a page is full (5.6). When `date_from` or `date_to` leaves no day of 2023: a `ToolError` with the plan text. |
+| `list_meetings`, free (not built) | Only the meetings of 2023. When `date_from` or `date_to` leaves no day of 2023, or the list is empty but there are other meetings: a `ToolError` with the plan text. It takes the place of `list_meetings_by_institution`, with the same rule (5.10). |
 | `request_tool` | It works for free and for full. |
 | Any tool, plan `none` | An error result with the text for no plan. The wrapper gives it, and the tool does not run (6.7). |
 
 **"Other meetings".** These are only the meetings that the same call
 would list for a full account. Such a meeting is outside 2023, it is
-of the same institution, it is inside `date_from` and `date_to`, it
+of the same institution, or in `list_meetings` of one of the
+institutions of the call, it is inside `date_from` and `date_to`, it
 comes after the place of the cursor, and it has one paper or more.
 When there is no such meeting, the free caller gets the empty list. So
 the plan text never points at papers that do not exist. When both
@@ -929,8 +1599,8 @@ CREATE TABLE mcp_usage_monthly (
 | `served_object_count` | The reads from R2. |
 | `object_byte_count` | The bytes read from R2. |
 
-The table has no count of searches. The rules of the table are in
-6.10.
+Search adds one column, `vector_query_count`, in a second migration
+file. It is not built (6.10). The rules of the table are in 6.10.
 
 ### 6.6 The download route
 
@@ -1052,14 +1722,16 @@ limit.
 
 **Not built**
 
-- A limit of its own for `search_papers`.
 - A limit of its own for `request_tool` in a minute. It has its caps
   for a day and a month (6.11).
 - A limit for `/documents/` downloads (6.6). A blocked `/documents/`
   request returns HTTP 429 with a `Retry-After` header.
 - Reject any request body larger than 100 KB with HTTP 413.
 
-The numbers of the first three are not set.
+The numbers of the first two are not set.
+
+`search_papers` and `list_meetings` have no limit of their own. Each
+call counts with the other tools (5.12).
 
 ### 6.9 Budget guard
 
@@ -1129,15 +1801,20 @@ from D1 itself: `meta.rows_read` of each statement.
   own budget reach it, and then `get_paper` stops for every account
   until the 1st of the next month.
 
-**The budget of searches: not built.** `search_papers` and
+**Search in the budget: not built.** `search_papers` and
 `list_meetings` are tools as the others: each stops at the budget of
-rows read of the account. `search_papers` also gets a budget of its
-own, for all accounts together and for one account. At the
-first, it returns `Monthly search budget reached. search_papers is
-available again on the 1st of next month. The list tools still work.`
-At the second, it returns `You have reached your monthly search
-budget.` The budget needs a count of searches. The table
-`mcp_usage_monthly` has no such column (6.5).
+the account. There is no budget of searches apart from this one. The
+reason and the numbers are in 5.12.
+
+- A vector query is one query of the Vectorize index. It reads no row
+  of D1. So it counts as a fixed number of rows, by its real price:
+  `VECTOR_QUERY_ROW_COUNT` (section 9).
+- The used amount of a budget is then
+  `read_row_count + vector_query_count × VECTOR_QUERY_ROW_COUNT`, for
+  the row of the account and for the `*` row.
+- The two checks, what stops, and the two texts stay as they are.
+- The count of vector queries of a call comes from the `search`
+  helper (5.6).
 
 The usage counts only the server's own work. The Cloudflare dashboard
 shows the whole account. Check it each month after phase 4.
@@ -1191,6 +1868,19 @@ table `mcp_usage_monthly` (6.5).
   was applied.
 - The two servers share the table. So a new file must work with the
   code that runs on the live server now.
+
+**The column for search: not built.** Step M5 of 5.14 adds it.
+
+- A new file, `migrations/mcp-usage/0002_…`, adds the column
+  `vector_query_count INTEGER NOT NULL DEFAULT 0`. It holds the
+  vector queries of the month (5.12).
+- The default is 0. So the code that runs now still works after the
+  owner applies the file.
+- The write after each call adds the vector queries of the call to
+  both rows. The read before a call reads the column with
+  `read_row_count`.
+- The owner applies the file before the deploy of the code that
+  reads the column.
 
 ### 6.11 `request_tool` saves in a database of its own
 
@@ -1510,8 +2200,9 @@ caller cost = (caller calls    / total calls)    x Workers bill
 ```
 
 The table holds the calls, the rows and the objects of each caller,
-and their totals in the `*` row. It does not hold the searches. So
-the last line of the sum cannot be made from the table today.
+and their totals in the `*` row. The searches of the last line are
+the vector queries, `vector_query_count`. The table gets that column
+with search (6.10).
 
 The search bill is the Vectorize bill and the Workers AI bill of the
 month. `--fixed` sets how to share fixed costs such as the $5 plan
@@ -1527,7 +2218,7 @@ pipeline's calls too. So a script sends few calls.
 
 The README gets the deploy steps. The owner runs each command:
 
-1. Make the Vectorize index and its two metadata indexes (5.2).
+1. Make the Vectorize index and its four metadata indexes (5.14).
 2. Make the database `govbase-mcp-usage` and its table. The README
    has this step already (6.14).
 3. Put in the secrets: `LINK_SIGNING_SECRET` and `IP_HASH_SALT`.
@@ -1547,9 +2238,9 @@ at a time when no pipeline run is live: check the newest rows of
 1. Count, and report: papers, meetings, institutions, and the rows of
    `links`. Report the 50th, 99th and largest size of a document file,
    in bytes and in words, and the largest scan file.
-2. Count the passages that the rule of 5.3 makes from all the papers,
-   and the tokens of their embedded text. Report the cost of 5.8 again
-   with these numbers.
+2. Count the passages that the rule of 5.3 makes, and the tokens of
+   their embedded text. This is a part of step 0 of 5.14. Report the
+   cost of 5.8 again with these numbers.
 3. Measure the time and the `rows_read` of the queries of the four
    read tools, on the live database:
    - the first page of `list_institutions`;
@@ -1568,10 +2259,12 @@ at a time when no pipeline run is live: check the newest rows of
    yourself.
 
 After phase 2, measure `search_papers` in the same way: the time, the
-`rows_read`, and the R2 reads and bytes of one call with no filter, one
-with a list of institutions, one with a date range, and one with the
-sort `newest`. Measure the first page of `list_meetings` too, with and
-without a date range. The same pass marks.
+`rows_read` and the vector queries of one call with no filter, one
+with a list of institutions, one with a date range, one with the sort
+`newest`, and one as a free caller. A search reads nothing from R2.
+Measure the first page of `list_meetings` too: with no input, with a
+date range, with one institution, and with 50 institutions. The same
+pass marks. 5.15 lists what else only the test server can prove.
 
 ## 9. Config
 
@@ -1581,13 +2274,12 @@ with `wrangler secret put`:
 | Name | Default | Secret |
 |---|---|---|
 | `EMBED_MODEL` | `@cf/google/embeddinggemma-2` | no |
-| `EMBED_DIMENSIONS` | `256` | no |
-| `SEARCH_EXTRACT_WORDS` | `60` | no |
+| `EMBED_DIMENSIONS` | the size, `256` or `768`. Not decided (5.2). | no |
+| `VECTOR_QUERY_ROW_COUNT` | the size × 10: `2560` or `7680` (5.12) | no |
+| `SEARCH_SNIPPET_WORDS` | `100` | no |
 | `SITE_ADDRESS` | live `https://govbase.co.uk`, test `https://dev.govbase.co.uk` | no |
 | `MCP_ADDRESS` | live `https://mcp.govbase.co.uk`, test `https://mcp-dev.govbase.co.uk` | no |
 | `TOOL_CHECK_KEY` | none | yes |
-| `MONTHLY_SEARCH_BUDGET` | `1000000` | no |
-| `CALLER_MONTHLY_SEARCH_BUDGET` | `100000` | no |
 | `LINK_TTL_SECONDS` | `900` | no |
 | `PUBLIC_BASE_URL` | (the deployed URL) | no |
 | `ENVIRONMENT` | live `production`, test `dev` | no |
@@ -1614,17 +2306,17 @@ The calls of a minute (6.8) are not `vars`. They are in `ratelimits`
 of `wrangler.jsonc`: `FULL_CALLS` with the `limit` 120, and
 `FREE_CALLS` with the `limit` 30.
 
-The two search budgets, `MONTHLY_SEARCH_BUDGET` and
-`CALLER_MONTHLY_SEARCH_BUDGET`, are not built (6.9).
-
 `SITE_ADDRESS`, `MCP_ADDRESS` and `TOOL_CHECK_KEY` are for the sign
 in (6.13). Each has one value in `env.dev` and one for the live
 Worker.
 
 The new bindings are `AI` and `VECTORS` (5.6), and the rate limits
-of 6.8 that are not built. The bindings `MCP_USAGE`, `FULL_CALLS` and
-`FREE_CALLS` are in `wrangler.jsonc` already.
-The pipeline config gets the `embed` values of 5.5.
+of 6.8 that are not built. `VECTORS` names the index
+`govbase-papers-gemma2-<size>` (5.2). The bindings `MCP_USAGE`,
+`FULL_CALLS` and `FREE_CALLS` are in `wrangler.jsonc` already.
+
+The pipeline config gets the `embed` part and the secret
+`secrets.embed.apiToken` (5.5).
 
 ## 10. New files
 
@@ -1632,8 +2324,10 @@ The pipeline config gets the `embed` values of 5.5.
 apps/mcp/
   src/
     tools/searchPapers.ts   search_papers (5.6)
-    tools/listMeetings.ts   list_meetings (5.10)
-    lib/search.ts           the search helper: embed a question, query the index
+    tools/listMeetings.ts   list_meetings (5.10). It takes the place of
+                            tools/listMeetingsByInstitution.ts
+    lib/search.ts           the search helper: embed a question, query the
+                            index, get records by their IDs
     lib/caller.ts           the Caller type and checkToken (6.3)
     lib/tokenGate.ts        the gate (6.3)
     lib/resourceMetadata.ts the file of 6.1
@@ -1645,68 +2339,133 @@ apps/mcp/
     documents.ts            the /documents/ route
   scripts/                  cost:report
   migrations/tool-requests/ the table tool_requests (6.5), built
-  migrations/mcp-usage/     the table mcp_usage_monthly (6.5), built
+  migrations/mcp-usage/     the table mcp_usage_monthly (6.5), built, and
+                            the file 0002 for vector_query_count (6.10)
   test/paperAccess.test.ts  the guard test of the free plan (6.4)
   test/callLimit.test.ts    the tests of the calls of a minute, built
   test/budget.test.ts       the tests of the budget and the usage, built
   test/                     the fake check server (6.13)
 ```
 
-The `embed` step follows the layout of the other pipeline steps.
+```
+apps/pipeline/
+  src/infrastructure/
+    createEmbeddingClient/  the Workers AI call (5.5)
+    createVectorIndex/      the upsert and the delete by IDs (5.5)
+    createEmbedStore/       the table embeddings (5.5)
+  the step buildEmbedStep, in the layout of the other steps (5.5)
+  a store tool that counts passages and words (step 0 of 5.14)
+
+apps/parser-sdk/
+  the function that cuts passages with the scan words (5.3)
+```
+
+Each new file follows the layout and the names of its app.
 
 ## 11. Tests
 
 Each app's `make check` must pass. Write tests for at least these.
 
+**The passages with scan words (parser SDK):**
+
+- Each offset is the start of a line of the document file, also for a
+  passage inside the scan words of a page.
+- A scanned paper gives passages with words.
+- The function gives the same four values as `readPassages`.
+- The sizes come from the arguments. The SDK holds no size.
+
+**The index by date (pipeline):**
+
+- The list store makes `events_by_date`.
+
 **The `embed` step (pipeline):**
 
-- A paper with no row is due. A paper whose hash, current scan or
-  model changed is due. A paper with no change is not embedded again.
-- Passages: the target size; a passage starts at a near heading; a
-  line longer than a passage is cut at a space and keeps its offset; a
-  passage inside a long table keeps the offset of the header row; each
-  offset is the start of a line of the document file, also when the
-  paper has scan words.
-- The embedded text has the title line and the heading, and no image
-  links.
-- Each vector ID has at most 64 bytes. A paper with fewer passages
-  than before loses the vector records with the higher numbers.
+- A paper with no row is due. A paper whose hash, current scan,
+  newest meeting or model changed is due. A change of the date or of
+  the institution of the newest meeting makes it due. A paper with no
+  change is not embedded again.
+- The newest meeting is the one that `readListedPapers` gives.
+- The embedded text has the form of 5.3.
+- Each vector ID is the paper ID as base64url, a dot and the passage
+  number, and the paper ID can be read back from it.
+- The metadata has each field of 5.4. `event_day` and `event_year`
+  are left out for a meeting with no date. `shard` is 0 to 63, and
+  the same for all passages of a paper. `text` is at most 6,000
+  bytes, and is never cut inside a character.
+- A paper with fewer passages than before loses the vector records
+  with the higher numbers.
 - A paper that is no longer a paper loses its vector records and its
   row.
 - A model change makes every paper due.
+- The row of a paper is saved only after its upsert. A run after a
+  failed run takes only the papers with no good row.
+- The retry rule counts the tries as `parse` does.
+- The step keeps its calls under `embed.mostCallsPerMinute`.
+- The table `embeddings` has the columns of 5.5, each with a singular
+  name.
+- The chain of the VPS runs `embed` after `ocr`.
 
 **`search_papers`:**
 
 - A normal call; the filter with one institution and with a list of
-  institutions; a list that is too long is refused; the date filters;
+  institutions; a list of more than 50 is refused; the date filters;
   a meeting with no date is left out by a date filter.
-- Only the best vector record of each paper is kept, and the results
-  come in the order of `score`.
+- The query asks for 100 results with no metadata. The filter of a
+  free caller has `event_year` equal to 2023.
+- Only the best passage of each paper is kept. `match_count` counts
+  the passages of the paper. The results come in the order of
+  `score`.
 - With the sort `newest`, the same papers come in the order of their
   meeting date, newest first. A meeting with no date comes last.
-- Each result has the `source_url` of the paper in its first meeting.
-- A free caller gets only papers of meetings in 2023.
+- The default `limit` is 20, and the maximum is 50.
+- `next_cursor` gives the next page with no paper twice. It is `null`
+  at the end. A cursor with other inputs is refused.
+- Each result has the `source_url` of the paper in its newest
+  meeting.
+- A free caller gets only papers of meetings in 2023, also when a
+  vector record is wrong. A free caller whose dates leave no day of
+  2023 gets the plan text.
 - A paper whose hash changed is dropped. A paper that is no longer a
   paper is dropped.
-- The extract has the scan words when the scan is current, and not
-  when the scan is of an older SDK version.
+- The snippet has the heading and the first 100 words of the passage.
 - The cursor of a result opens `get_paper` at the place of the
   passage.
 - An unknown institution, and bad input, give clear errors.
 - The output passes its `outputSchema`.
 - The `search` helper has no method that writes to the index, and no
-  code in `src/` writes to the index.
+  file in `src/` but the helper names `AI` or `VECTORS`.
+- A search reads no file from R2.
+- Deep paging (step M6), with a fake that holds more than 100
+  passages: no result twice, none lost, and the right order.
 
 **`list_meetings`:**
 
-- The meetings of all institutions come newest first, each with its
-  institution, its title, its date and its paper count. A meeting
-  with no date comes last, and a meeting with no paper is left out.
+- With no `institution_ids`, the meetings of all institutions come
+  newest first, each with its institution, its title, its date and
+  its paper count. A meeting with no paper is left out.
+- With `institution_ids`, only the meetings of those institutions
+  come. A list of more than 50 is refused. An unknown ID gives a
+  clear error.
+- `sort: oldest` gives the oldest first. A meeting with no date comes
+  last with `newest`, and first with `oldest`.
 - The date filters, the limit, and a cursor that reads on from the
   last meeting of a page.
-- A free caller gets only the meetings of 2023.
+- The query plan uses `events_by_date` with no `institution_ids`, and
+  `events_by_source` with them.
+- A free caller gets only the meetings of 2023, and the plan text by
+  the rule of 6.4.
 - Bad input gives a clear error, and the output passes its
   `outputSchema`.
+- `list_meetings_by_institution` is gone: no tool, no name in the
+  server instructions or in `request_tool`.
+
+**Search in the budget (5.12):**
+
+- A call adds its vector queries to `vector_query_count`, in the row
+  of the account and in the total row.
+- An account stops when its rows read, plus its vector queries ×
+  `VECTOR_QUERY_ROW_COUNT`, reach its budget.
+- The migration file `0002` works on a table that has rows.
 
 **The sign in of AI tools:**
 
@@ -1779,8 +2538,6 @@ Each app's `make check` must pass. Write tests for at least these.
 
 - `/documents/`: a good link, a bad signature, an expired link, a
   paper with a current scan, and a blocked download.
-- A blocked `search_papers` call by its rate limit and by each search
-  budget returns the correct message, and is recorded with its status.
 - A request body larger than 100 KB gets HTTP 413.
 
 **The tool requests (6.11).** These tests are built:
@@ -1807,9 +2564,12 @@ Each app's `make check` must pass. Write tests for at least these.
 
 ## 12. Done means
 
-- `make check` passes in `apps/mcp` and in `apps/pipeline`.
+- `make check` passes in `apps/mcp`, in `apps/pipeline` and in
+  `apps/parser-sdk`.
 - The owner's `wrangler deploy` works, and an MCP client can list and
-  call the seven tools at `/`, with a token.
+  call the six tools at `/`, with a token: `search_papers`,
+  `list_institutions`, `list_meetings`, `list_papers_by_meeting`,
+  `get_paper` and `request_tool`.
 - The README of each app describes what was built.
 - You gave me the numbers of section 8, and I accepted them.
 
@@ -1817,10 +2577,19 @@ Each app's `make check` must pass. Write tests for at least these.
 
 - Do not add tools that are not in this file.
 - Do not write to a pipeline table or a pipeline file from the server.
-  Do not add an index or a column to a pipeline table for the server.
+- Do not add an index or a column to a pipeline table without a yes
+  from the owner. The pipeline adds it, in its own schema list. The
+  owner agreed to one index, `events_by_date`, and to one table,
+  `embeddings`.
 - Do not write to the Vectorize index from the server.
-- Do not copy paper text into D1, into new R2 files or into the
-  vector index.
+- Do not copy paper text into D1 or into new R2 files. The one copy
+  is the text of each passage in its vector record, which the
+  pipeline writes (5.4).
+- Do not make the Vectorize index, and do not write a size into a
+  config file, before the owner gives the size (5.2).
+- Do not add a reranker, and do not use Cloudflare AI Search (5.11).
+- Do not keep `list_meetings_by_institution`, or its name, beside
+  `list_meetings` (5.10).
 - Do not add a model that writes text. The embedding model of section
   5 is the only model.
 - Do not add sessions or other state between requests. The usage
@@ -1853,63 +2622,41 @@ day, and change this file to match.
 yet". When the owner answers one, remove it here and there, and write
 the answer in both files.
 
-1. Keyword search (5.9). It waits. The owner decides after meaning
-   search is live, and after more rows in `govbase-tool-requests`.
-2. The order of the phases (section 2). This draft puts search before
-   callers and limits, so the first public version has search.
-3. A paper of two meetings is found only through its first meeting
-   (5.4). Is that enough?
-4. The passage size of 300 words, and the title line in the embedded
-   text (5.3). These are my choices. Phase 1 can test them on a sample.
-5. Which vector index the deployed server reads (5.2). The database is
-   decided: the server reads `govbase`, the one for live use (item 2.8
-   of `docs/site-production-todo.md`).
-6. On the free plan, a name search for a council with no meeting in
+1. On the free plan, a name search for a council with no meeting in
    2023 gives a `total_count` of 0, with no word about the full plan.
    Is that right?
+2. Keyword search (5.9). It waits. The owner decides after meaning
+   search is live, and after more rows in `govbase-tool-requests`.
+3. The order of the phases (section 2). This draft puts search before
+   the download route and the last limits, so the first public
+   version has search.
+4. The size of the model: 256 or 768 (5.2). It waits for the test of
+   step 0 (5.14). If 256 finds the same papers, the size is 256. If
+   not, it is 768.
+5. The passage size, and the title line in the embedded text (5.3).
+   The start is 300 words. Step 0 tests 200, 300 and 500 words.
+6. Deep paging, step M6 (5.6 and 5.14): build it now, with the rest
+   of `search_papers`, or later? The `shard` field is in the index in
+   both cases.
 7. The numbers of the limits that are not built: the limit of
-   `search_papers`, the limit of `request_tool` in a minute, the limit
-   of downloads (6.8), and the two search budgets (6.9).
+   `request_tool` in a minute, and the limit of downloads (6.8).
 8. Where the server runs later, if not on the Worker (6.1).
 9. How the cost report shares fixed costs: `equal` or `usage` (7.1).
-10. The name and the description of the tool for the latest meetings
-    (5.10). The proposal is `list_meetings`.
-11. The new description of `search_papers`, with the `sort` input and
-    its two values (5.6).
+10. The description of `list_meetings`, and the new sentences of the
+    server instructions (5.13).
+11. The description of `search_papers` (5.13).
+12. The two words of `sort` in `search_papers`: `relevance` and
+    `newest` (5.13).
 
 ## 16. Not checked for this draft
 
-- The request of Workers AI for `embeddinggemma-2`: the name of the
-  input field, the most texts in one request, how to ask for 256
-  dimensions, and whether the model wants a prefix on the text. Google
-  gives this model a prefix for a question, `task: search result |
-  query: `, and another for a passage, `title: <title> | text: `.
-- The Vectorize calls of the Cloudflare API from outside Cloudflare:
-  the upsert format, which may be NDJSON, and the delete-by-IDs call.
-- Whether the `AI` and `VECTORS` bindings work as remote bindings in
-  `bun run dev`.
-- Whether 50 nearest vector records are enough when one paper has many
-  passages near the question.
-- The current limits of Vectorize. Check them before the build of
-  5.6:
-  - how many vector records one query returns with their metadata.
-    5.6 asks for 50;
-  - whether a filter takes a list of values, and how many. 5.6 allows
-    20 institutions in `institution_ids`.
-- The real number of passages. 5.8 has an estimate of 2 to 2.5
-  million. Phase 1 counts them (section 8).
-- The rows that one call of `list_meetings` reads on the live
-  database (5.10). The table `events` has no index by date.
-- How many results a free caller gets from `search_papers`. The 50
-  nearest vector records can be of meetings outside 2023, and the
-  server drops those (5.6).
-- How D1 counts the rows read of a keyword (FTS5) index (5.9).
-- The live counts of papers, meetings and passages. Phase 1 measures
-  them.
+For search, the list is in 5.17, and 5.15 has what only a real deploy
+can prove.
+
+- The live counts of papers and meetings. Phase 1 measures them.
 - The Workers limits on CPU time and memory for one call.
 - Whether MCP clients ask the user before each call of a tool that is
   not read-only.
-
 - The limits on a deployed server. The test server is deployed
   without them. No real AI tool has met a limit, and the Rate Limiting
   binding has run only in the local Workers runtime.

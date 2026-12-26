@@ -83,6 +83,8 @@ the free plan. `none` means that the person did not finish joining.
 | The budget of one account is 1,500,000,000 rows read a month with the full plan, and 150,000,000 with the free plan. | 26 December 2026 | spec 6.9 |
 | When an account reaches its own budget of the month, every tool stops for that account, except `request_tool`. | 26 December 2026 | spec 6.9 |
 | When all accounts together reach the total budget, only `get_paper` stops, for every account. | 26 December 2026 | spec 6.9 |
+| A search counts against the monthly budget of an account, by its real price. One query of the vector index counts as a number of rows read. The number is a config value. There is no budget of searches apart from this one. | 26 December 2026 | spec 5.12 and 6.9 |
+| The owner sets a spend alert at Cloudflare, for example at $40. It sends an email only. It stops nothing. | 26 December 2026 | spec 5.8 |
 | A tool that stops at the budget of one account gives this text: "You have reached the monthly limit of your plan. The limit resets on the 1st of next month. For a custom plan, email support@govbase.co.uk." | 26 December 2026 | spec 6.9 |
 
 ## 5. The server's own data
@@ -104,6 +106,8 @@ D1 is the database of Cloudflare. The papers are in the D1 database
 |---|---|---|
 | `list_institutions` gives `total_count` on every page, and it has the optional input `name_contains`, which finds an institution by its name. | 26 December 2026 | spec 1 |
 | The words of the description of `list_institutions`, of its input `name_contains` and of `total_count` are agreed. They tell an agent to search by name and not to read every page. | 26 December 2026 | `apps/mcp/src/tools/listInstitutions.ts` |
+| One tool lists meetings: `list_meetings`. It uses no vectors. Its inputs are all optional: `institution_ids` (one or more institutions; with none, all of them), `date_from`, `date_to`, `limit`, `cursor` and `sort`. It gives the meetings newest first, or oldest first when `sort` says so, each with the institution, the title, the date and the paper count. `list_meetings_by_institution` is removed when `list_meetings` is built. | 26 December 2026 | spec 5.10 |
+| A rule for every tool that gives a list, today and later: it has the optional inputs `limit` (1 to 50, default 20), `cursor` and `sort`, and its answer has `next_cursor`. The names and the meaning are the same in every tool. The values of `sort` depend on the tool. No tool uses an offset. A test in `apps/mcp` checks the rule. | 26 December 2026 | `apps/mcp/AGENTS.md` and `apps/mcp/src/lib/schemas.ts` |
 
 ## 7. Search
 
@@ -112,16 +116,21 @@ Search is not built yet. It is item 4.3 of
 
 | Decision | Date | Detail |
 |---|---|---|
-| Item 4.3 is meaning search, as section 5 of the spec has it: the pipeline step `embed`, the Vectorize index and the tool `search_papers`. With it comes one more tool, for the latest meetings. | 26 December 2026 | spec 5 |
+| Item 4.3 is meaning search, as section 5 of the spec has it: the pipeline step `embed`, the Vectorize index and the tool `search_papers`. With it comes the tool `list_meetings`. | 26 December 2026 | spec 5 |
 | Search is meaning search: it finds text with a meaning near the question, also when the words differ. It uses Vectorize, the vector database of Cloudflare, and a pipeline step named `embed`. It does not use Cloudflare AI Search. | 13 December 2026 | spec 5.1 |
-| The first model is `embeddinggemma-2` with 256 dimensions. It is the cheapest choice for the first version. A larger size or a larger model comes later, with one full run. | 13 December 2026 | spec 5.2 and 5.7 |
-| All papers are in the search. The `embed` step runs after every run of the pipeline. It works on a paper again only when the text of the paper changed. | 13 December 2026 | spec 5.5 |
+| The model is `embeddinggemma-2`. Its size is decided by a test first. The size is the number of dimensions: how many numbers hold the meaning of one passage. Step 0 runs the search test at the short size, 256, and at the full size, 768. If the short size finds the same papers, the size is 256. If not, it is 768. | 26 December 2026 | spec 5.2 and 5.14 |
+| All papers are in the search. The step `embed` joins the daily run of the pipeline. It calls the model of Cloudflare Workers AI directly. It works on a paper again only when the paper changed. | 26 December 2026 | spec 5.5 |
+| The vector index stores the text of each passage, in the metadata of the vector record. A passage is a short part of a paper. | 26 December 2026 | spec 5.4 |
+| A paper of two meetings is found through its newest meeting. | 26 December 2026 | spec 5.4 |
+| The pipeline gets the new table `embeddings`, with the columns `file_id`, `run_id`, `ok_run_id`, `hash`, `scan_run_id`, `event_id`, `model` and `passage_count`. | 26 December 2026 | spec 5.5 |
+| The pipeline adds an index by date on its table of meetings: `events_by_date`, on `events`. It serves `list_meetings`. | 26 December 2026 | spec 5.10 |
+| There is one vector index. The test server and the live server both read it. | 26 December 2026 | spec 5.2 |
+| A reranker is not a part of item 4.3. A reranker is a second model that puts the top results in a better order. | 26 December 2026 | spec 5.11 |
 | `search_papers` has the input `sort`: by meaning, which is the default, or newest first. Newest first puts the best matches in the order of their meeting date. It is not a full list of all papers in date order. The description says so, and it tells the agent to give a date range when it wants recent papers. | 26 December 2026 | spec 5.6 |
 | `search_papers` has a filter by a list of institutions. It is one input that takes one or more institution IDs. | 26 December 2026 | spec 5.6 |
 | Each result of `search_papers` has `source_url`, the address of the original paper. | 26 December 2026 | spec 5.6 |
 | The reason for these three is a real request in `govbase-tool-requests`. An agent that looked for council procurement papers made 23 calls and covered 8 of 357 institutions. | 26 December 2026 | spec 5.6 |
-| There is one more tool, with no vectors: the latest meetings of all institutions, by date. Its inputs are an optional date range, a limit and a cursor. It gives the meetings newest first, each with the institution, the title, the date and the paper count. | 26 December 2026 | spec 5.10 |
-| On the free plan, `search_papers` and the tool for the latest meetings give only what belongs to meetings in 2023, by the same rule as the other tools. | 26 December 2026 | spec 5.6, 5.10 and 6.4 |
+| On the free plan, `search_papers` and `list_meetings` give only what belongs to meetings in 2023, by the same rule as the other tools. | 26 December 2026 | spec 5.6, 5.10 and 6.4 |
 | Keyword search waits. It finds the exact words of a question. It is not a part of item 4.3. The owner decides after meaning search is live, and after more rows in `govbase-tool-requests`. | 26 December 2026 | spec 5.9 |
 
 ## 8. Deploy: the test server and the live server
@@ -140,19 +149,24 @@ Search is not built yet. It is item 4.3 of
    search is live. (spec 5.9)
 3. Is the order of the work right: search first, then the download
    route and the last limits, then the deploy? (spec 2)
-4. A paper of two meetings is found in search only through its first
-   meeting. Is that enough? (spec 5.4)
+4. The size of the model: 256 or 768? It waits for the test of
+   step 0. (spec 5.2 and 5.14)
 5. Are a passage size of 300 words, and the title line in the text
-   that is embedded, right? An agent chose them. (spec 5.3)
-6. Which vector index does the deployed server read? (spec 5.2)
+   that is embedded, right? Step 0 tests 200, 300 and 500 words.
+   (spec 5.3 and 5.14)
+6. Deep paging lets an agent read past the 100 best passages of a
+   search. Is it built now, with the rest of `search_papers`, or
+   later? (spec 5.6 and 5.14, step M6)
 7. What are the numbers of the limits that are not built: the limit
-   of `search_papers`, the limit of `request_tool` in a minute, the
-   limit of downloads, and the two search budgets? (spec 6.8 and 6.9)
+   of `request_tool` in a minute, and the limit of downloads?
+   (spec 6.8)
 8. Where does the MCP server run later, if not on a Cloudflare
    Worker? (spec 6.1)
 9. In the cost report, how are fixed costs shared between the
    accounts: the same for each, or by use? (spec 7.1)
-10. What are the name and the description of the tool for the latest
-    meetings? The proposal is `list_meetings`. (spec 5.10)
-11. Are the words of the new description of `search_papers`, with the
-    `sort` input, right? (spec 5.6)
+10. Are the words of the description of `list_meetings`, and of the
+    new sentences of the server instructions, right? (spec 5.13)
+11. Are the words of the description of `search_papers` right?
+    (spec 5.13)
+12. Are the two words of `sort` in `search_papers` right: `relevance`
+    and `newest`? (spec 5.13)
