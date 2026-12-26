@@ -1,4 +1,15 @@
 {
+  "model": "fable",
+  "modelSettings": {
+    "claude-fable-5-2": {
+      "effortLevel": "medium"
+    }
+  },
+  "outputStyle": "orchestrator",
+  "env": {
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "8",
+    "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2"
+  },
   "attribution": {
     "commit": "",
     "pr": "",
@@ -9,7 +20,8 @@
       "Read(/apps/pipeline/config/local/config.yaml)",
       "Edit(/apps/pipeline/config/local/config.yaml)",
       "Edit(**/.dev.vars)",
-      "Edit(/apps/content-agent/src/write/editorialStyle.txt)"
+      "Edit(/apps/content-agent/src/write/editorialStyle.txt)",
+      "Agent(fork)"
     ]
   },
   "sandbox": {
@@ -59,6 +71,17 @@
             "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/block-claude-attribution.sh",
             "timeout": 10,
             "statusMessage": "Checks commits and pull requests for Claude attribution"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/only-coder-edits-apps.sh",
+            "timeout": 10,
+            "statusMessage": "Checks that only a coder changes an app"
           }
         ]
       }
