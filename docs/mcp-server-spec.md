@@ -3,9 +3,14 @@
 Draft 5, 26 December 2026.
 
 This file says what to build next in the Govbase MCP server,
-`apps/mcp`, and the pipeline work that it needs. It holds only work
-that is not built yet. The README of `apps/mcp` is the record of what
-is built and how it works. Read it first.
+`apps/mcp`, and the pipeline work that it needs. It holds the design
+of the parts that are built, and the work that is not built yet. The
+README of `apps/mcp` is the record of what is built and how it works.
+Read it first.
+
+The decisions of the owner about the server are in
+`docs/mcp-decisions.md`. When the owner decides something, write it
+there on the same day, and change this file to match.
 
 When you report to me, use short sentences and plain words.
 
@@ -14,8 +19,10 @@ Words used in this file:
 - **MCP**: Model Context Protocol. A standard way for an AI agent to
   call tools on a server.
 - **Worker**: a small program that runs on Cloudflare.
-- **D1**: the Cloudflare database. It is SQLite. Govbase has one,
-  named `govbase`.
+- **D1**: the Cloudflare database. It is SQLite. The papers are in
+  the D1 database named `govbase`. The tool requests are in a D1
+  database of their own, named `govbase-tool-requests`. The usage of
+  each month is in a third D1 database, named `govbase-mcp-usage`.
 - **R2**: the Cloudflare file store. Govbase has one bucket, named
   `govbase`, in the EU jurisdiction.
 - **Binding**: the name a Worker uses to reach a D1 database, an R2
@@ -72,22 +79,39 @@ Words used in this file:
 
 ## 1. What the server does today
 
-- A Cloudflare Worker, `govbase-mcp`. It is not deployed. The owner
-  runs it with `bun run dev`, against the live `govbase` database and
-  bucket.
+- A Cloudflare Worker. The test server, `govbase-mcp-dev`, is
+  deployed at `https://mcp-dev.govbase.co.uk`. The live server,
+  `govbase-mcp`, is not deployed (6.13). On the local computer, the
+  owner runs the server with `bun run dev`, against the live `govbase`
+  database and bucket.
 - Four read tools: `list_institutions`,
   `list_meetings_by_institution`, `list_papers_by_meeting` and
   `get_paper`. An agent finds a paper through the lists: institution,
   then meeting, then paper. It reads the paper one page of about 500
   words at a time, with a cursor.
+- `list_institutions` gives `total_count` on every page: how many
+  institutions match, on all pages together. Its optional input
+  `name_contains` gives only the institutions whose name holds each
+  word of the text. A part of a word is enough, and upper and lower
+  case are the same. Each word is also looked for in the slug of the
+  institution, which holds the official name. So "Leeds City Council"
+  finds the institution with the short name "Leeds". Each call reads
+  the whole list in one statement, and the words are matched in
+  TypeScript. So the text never reaches SQL, and no text makes a call
+  read more rows.
 - `request_tool`: an agent asks the Govbase team for a new tool. The
-  requests are saved in a local KV store for now.
+  requests are saved in the D1 database `govbase-tool-requests`
+  (6.11).
 - One usage event for each tool call. A deployed server sends it to
   Workers Analytics Engine. A local server sends it to Grafana Cloud
   Logs. Each event has the account ID and the plan of its caller.
 - The sign in of AI tools (6.1 to 6.4) is built, on the branch `dev`
   of `apps/mcp`. Each caller is an account, and a free account gets
   only the papers of meetings in 2023.
+- The limits (6.7 to 6.10) are built, on the branch `dev` of
+  `apps/mcp`: the calls of an account in a minute, and the budget of
+  database rows read in a month. The usage of each month is saved in
+  the D1 database `govbase-mcp-usage`.
 
 ## 2. The order of work
 
@@ -98,13 +122,18 @@ Do not start the next phase until I say so.
    database.
 2. **Search** (section 5): the pipeline step `embed`, the Vectorize
    index, and the tool `search_papers`.
-3. **Limits** (6.5 to 6.12): rate limits, the budget guard, the
-   monthly usage table, the download route, and the D1 store of
-   `request_tool`.
+3. **The download route and the limits that are left** (6.6, 6.8 and
+   6.9): the `/documents/` route with its limit, the limits of
+   `search_papers`, the limit of `request_tool` in a minute, and the
+   limit on the size of a request body.
 4. **Deploy** (section 7): the cost report, the deploy steps and the
    README.
 
 The server is not public until phase 4 is done.
+
+The limits of item 4.5 of `docs/site-production-todo.md` were a part
+of phase 3. They are built: the calls of an account in a minute (6.8),
+the budget of a month (6.9) and the monthly usage table (6.10).
 
 The sign in of AI tools (6.1 to 6.4 and 6.13 to 6.16) is a piece of
 work of its own. It is not one of the four phases. The owner agreed to
@@ -114,7 +143,7 @@ its design on 26 December 2026. Its order of work is in 6.15.
 
 - The server gives AI agents read-only access to public council
   meeting papers. `request_tool` is the one tool that writes, and only
-  to the server's own store.
+  to the database `govbase-tool-requests`.
 - **Budget.** The Workers Paid plan ($5 a month), plus Vectorize and
   Workers AI for search (5.8). No other paid service. No service
   outside Cloudflare. No Cloudflare AI Search.
@@ -124,7 +153,7 @@ its design on 26 December 2026. Its order of work is in 6.15.
   tables in D1 stay below 2 GB. The whole `govbase` database stays
   below the 10 GB limit of one D1 database.
 - **The server never changes pipeline data.** It writes only its own
-  `mcp_` tables. It never writes to the Vectorize index. Only the
+  tables (6.5). It never writes to the Vectorize index. Only the
   pipeline writes to the index.
 - **No request to a council's site.** The server and the `embed` step
   never send a request to a council's site, or to any address of a
@@ -139,7 +168,9 @@ its design on 26 December 2026. Its order of work is in 6.15.
    agent and turns them into an embedding. That is the only use of a
    model on the server.
 2. **No server-side Code Mode.** Use plain typed tools.
-3. **Stateless.** Keep no memory between requests. No sessions.
+3. **Stateless.** Keep no memory between requests. No sessions. The
+   one exception is the usage numbers of an account, which
+   `src/lib/budget.ts` keeps for 60 seconds (6.9).
 4. Use MCP specification version `2026-07-28`.
 5. **Read the pipeline's data in place.** Do not copy paper text into
    D1, into new R2 files or into the vector index. The server reads
@@ -669,8 +700,10 @@ reaches a meeting through the table `events`.
    `ToolError` with the plan text. It returns no data of that
    meeting. The same file holds the two checks of
    `list_meetings_by_institution`, `assertDatesAreOpen` and
-   `assertNoMeetingIsHidden`, and the check for the plan `none`,
-   `assertHasPlan`.
+   `assertNoMeetingIsHidden`. The check for the plan `none` is not in
+   this file. The wrapper in `src/lib/tracked.ts` makes it, before the
+   limits and before the tool (6.7). The text for no plan stays in
+   `planAccess.ts`.
 4. A new test, `test/paperAccess.test.ts`, in the style of
    `readOnly.test.ts`, fails when:
    - a file in `src/` has `FROM events` or `JOIN events`, outside
@@ -685,11 +718,11 @@ reaches a meeting through the table `events`.
 
 | Call | Answer |
 |---|---|
-| `list_institutions`, free | Only the institutions with a meeting in 2023. |
+| `list_institutions`, free | Only the institutions with a meeting in 2023. `total_count` counts only these, and `name_contains` finds only these. So a `total_count` of 0 does not mean that the full plan has nothing. |
 | `list_meetings_by_institution`, free | Only the meetings of 2023. When `date_from` or `date_to` leaves no day of 2023, or the list is empty but the institution has other meetings: a `ToolError` with the plan text. "Other meetings" has the meaning below. |
 | `list_papers_by_meeting` and `get_paper`, free, with a meeting outside 2023 | A `ToolError` with the plan text. |
 | `request_tool` | It works for free and for full. |
-| Any tool, plan `none` | A `ToolError` with the text for no plan. |
+| Any tool, plan `none` | An error result with the text for no plan. The wrapper gives it, and the tool does not run (6.7). |
 
 **"Other meetings".** These are only the meetings that the same call
 would list for a full account. Such a meeting is outside 2023, it is
@@ -717,39 +750,78 @@ one sentence to `SERVER_INSTRUCTIONS`, so that an agent does not say
 
 ### 6.5 The server's own tables
 
-Put them in `migrations/`. The owner applies them with `wrangler d1
-migrations apply`. The pipeline never touches a table with the `mcp_`
-prefix.
+The server has two tables of its own. Each is the one table of a D1
+database of its own. The pipeline never touches them, and no table
+points at a table of another database.
+
+A migration is a file of SQL that changes the tables of a database.
+The folder `migrations/` of `apps/mcp` holds one folder for each
+database: `tool-requests/` and `mcp-usage/`.
+
+**`tool_requests`** is built. It is the one table of the D1 database
+`govbase-tool-requests`. Its file is
+`migrations/tool-requests/0001_create_tool_requests.sql`.
+
+```sql
+CREATE TABLE tool_requests (
+  id TEXT NOT NULL PRIMARY KEY,
+  environment TEXT NOT NULL CHECK (environment IN ('dev', 'production')),
+  created_at TEXT NOT NULL,
+  caller_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('new', 'accepted', 'declined', 'built')),
+  contact_email TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  content TEXT NOT NULL
+);
+
+CREATE INDEX tool_requests_by_caller ON tool_requests (environment, caller_id, created_at);
+
+CREATE INDEX tool_requests_by_time ON tool_requests (environment, created_at);
+```
+
+| Column | What it holds |
+|---|---|
+| `id` | The ID of the request. The server makes it with `crypto.randomUUID()`. |
+| `environment` | The server that saved it: `dev` for the test server, `production` for the live server (6.11). |
+| `created_at` | The time, as ISO text in UTC. |
+| `caller_id` | The `accountId` of the caller (6.3). |
+| `status` | `new`, `accepted`, `declined` or `built`. A saved request starts as `new`. |
+| `contact_email` | The email address that the user gave. It is personal data (6.12). |
+| `tool_name` | `proposed_tool.name` of the request. |
+| `content` | The seven sections of the request, as JSON text. |
+
+The rules of the table are in 6.11.
+
+**`mcp_usage_monthly`** is built. It is the one table of the D1
+database `govbase-mcp-usage`. The binding is `MCP_USAGE`. Its file is
+`migrations/mcp-usage/0001_create_mcp_usage_monthly.sql`. The owner
+makes the database and applies the file (6.14).
 
 ```sql
 CREATE TABLE mcp_usage_monthly (
-  month               TEXT NOT NULL,         -- for example 2026-11
-  caller_id           TEXT NOT NULL,         -- '*' is the total for all callers
-  call_count          INTEGER NOT NULL DEFAULT 0,
-  search_count        INTEGER NOT NULL DEFAULT 0,
-  read_row_count      INTEGER NOT NULL DEFAULT 0,
-  served_object_count INTEGER NOT NULL DEFAULT 0,
-  object_byte_count   INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (month, caller_id)
-);
-
-CREATE TABLE mcp_tool_requests (
-  id               TEXT PRIMARY KEY,         -- crypto.randomUUID()
-  created_at       TEXT NOT NULL,            -- ISO time, UTC
-  caller_id        TEXT NOT NULL,            -- the accountId of the caller (6.3)
-  status           TEXT NOT NULL DEFAULT 'new', -- new, accepted, declined, built
-  contact_email    TEXT NOT NULL,            -- personal data (6.12)
-  tool_name        TEXT NOT NULL,            -- proposed_tool.name
-  content          TEXT NOT NULL             -- JSON: the seven sections
-);
-
-CREATE INDEX mcp_tool_requests_by_caller
-  ON mcp_tool_requests (caller_id, created_at);
-CREATE INDEX mcp_tool_requests_by_time
-  ON mcp_tool_requests (created_at);
-CREATE INDEX mcp_tool_requests_by_name
-  ON mcp_tool_requests (tool_name, created_at);
+  environment TEXT NOT NULL CHECK (environment IN ('dev', 'production')),
+  month TEXT NOT NULL,
+  caller_id TEXT NOT NULL,
+  call_count INTEGER NOT NULL,
+  read_row_count INTEGER NOT NULL,
+  served_object_count INTEGER NOT NULL,
+  object_byte_count INTEGER NOT NULL,
+  PRIMARY KEY (environment, month, caller_id)
+) WITHOUT ROWID;
 ```
+
+| Column | What it holds |
+|---|---|
+| `environment` | The server that ran the call: `dev` for the test server, `production` for the live server. |
+| `month` | The month in UTC, such as `2026-12`. |
+| `caller_id` | The `accountId` of the caller (6.3). `*` is the total of all accounts. |
+| `call_count` | The calls that ran a tool. |
+| `read_row_count` | The rows read from the papers database. |
+| `served_object_count` | The reads from R2. |
+| `object_byte_count` | The bytes read from R2. |
+
+The table has no count of searches. The rules of the table are in
+6.10.
 
 ### 6.6 The download route
 
@@ -778,93 +850,313 @@ CREATE INDEX mcp_tool_requests_by_name
 
 ### 6.7 The wrapper
 
-The wrapper that every tool runs in gets two steps before the tool
-runs, and one step after it:
+This part is built. The README of `apps/mcp` has the same rules,
+under "The limits".
 
-1. Check the rate limit for this caller and tool (6.8).
-2. Check the budget guard (6.9).
-3. After the call, with the usage event, add the numbers of the call
-   to `mcp_usage_monthly` (6.10).
+Every tool runs in one wrapper, `runTrackedTool` in
+`src/lib/tracked.ts`. Before the tool runs, the wrapper makes three
+checks, in this order:
 
-`lib/budget.ts` is the second place that writes, after
-`lib/toolRequests.ts`, and it writes only to `mcp_` tables. The
-read-only test allows these two files and no other.
+1. **The plan.** A caller with the plan `none` gets the text for no
+   plan (6.4).
+2. **The calls of the minute** (6.8).
+3. **The budget of the month** (6.9).
 
-The status of the usage event gets two more values: `rate_limited`
-and `budget_blocked`. Keep the field order of the event.
+The first check that fails stops the call. The answer is a tool result
+with `isError: true` and the text of that check. The tool does not
+run.
+
+After the call, the wrapper builds the usage event. For a call that
+ran a tool, it also adds the numbers of the call to
+`mcp_usage_monthly` (6.10). Both go to `ctx.waitUntil`, so the answer
+does not wait.
+
+**The status of the usage event**
+
+| Status | When |
+|---|---|
+| `ok` | The tool ran and gave an answer. |
+| `error` | The tool gave an error, or the caller has the plan `none`. |
+| `rate_limited` | The calls of the minute stopped the call. |
+| `budget_blocked` | The budget of the month stopped the call. |
+
+- The event keeps its nine fields and their order.
+- A call that a check stopped has an event, and adds nothing to
+  `mcp_usage_monthly`.
+- A call that ran a tool adds its numbers, also when the tool gave an
+  error.
+- The MCP SDK refuses a call with bad input before the wrapper. Such a
+  call has no event, and it counts for no limit.
+- The two dashboards in `grafana/dashboards/` show the rows read this
+  month against the budget of all accounts, and the calls that a limit
+  stopped.
+
+**Who may write.** `src/lib/budget.ts` is the second file that
+writes, after `src/lib/toolRequests.ts`. It writes only to
+`mcp_usage_monthly`. `tracked.ts` is the only file that names the
+binding `MCP_USAGE`, so no tool can reach the usage database.
+`test/readOnly.test.ts` checks both rules.
 
 ### 6.8 Rate limits
 
-Use the Workers Rate Limiting binding. All numbers are config values.
-These defaults are a first guess, and I will change them later.
+**The calls of a minute: built.** `src/lib/callLimit.ts` holds this
+limit.
 
-| Limit | Anonymous caller | Key caller |
-|---|---|---|
-| All tools together | 30 calls per minute | 120 calls per minute |
-| `search_papers` | 10 calls per minute | 60 calls per minute |
-| `/documents/` downloads | 10 per minute | 30 per minute |
-| `request_tool` | 2 calls per minute | 5 calls per minute |
+| Plan | Calls in one minute, all tools together |
+|---|---|
+| `full` | 120 |
+| `free` | 30 |
 
-- The key of a limit is the caller ID.
-- A blocked tool call returns a tool result with `isError: true` and
-  the text: `Rate limit reached. Wait 60 seconds, then try again.`
-- A blocked `/documents/` request returns HTTP 429 with a
-  `Retry-After` header.
+- Only an account with the plan `full` or `free` has a limit. These
+  are the two kinds of caller. An account with the plan `none` is
+  refused before the count (6.7).
+- The key of a limit is the account ID. All tools count together,
+  `request_tool` too.
+- A stopped call returns a tool result with `isError: true` and the
+  text: `Rate limit reached. Wait 60 seconds, then try again.`
+- The count is the Rate Limiting binding of Cloudflare Workers: a
+  counter that is part of the Workers runtime. A stopped call costs no
+  row of a database.
+- There are two bindings: `FULL_CALLS` for a `full` account, and
+  `FREE_CALLS` for a `free` account.
+- The two numbers are not `vars`. They are in `ratelimits` of
+  `wrangler.jsonc`, because the binding takes them only there. Each
+  entry has a `limit`, a `period` of 60 seconds, and a `namespace_id`.
+- A `namespace_id` is a number that must be unique in the Cloudflare
+  account. Two limits with the same number count together. The live
+  server and the test server each have their own two numbers, so they
+  count apart.
+- **The count is not exact**, and Cloudflare says so. Each Cloudflare
+  location counts apart, and a few calls past the limit can get
+  through. That is enough to stop a loop. The exact count is the
+  budget of the month (6.9).
+- **When the counter fails, the call still works.** The server writes
+  one log line, `Call limit check failed: …`.
+
+**Without a limit today**
+
+- A request that calls no tool, such as `tools/list`. It reads no row
+  of D1, but it makes one check call to the site.
+- A call with bad input. The MCP SDK refuses it before the count.
+- An account with no plan. It is refused before the count.
+- A large request body. The limit below is not built.
+
+**Not built**
+
+- A limit of its own for `search_papers`.
+- A limit of its own for `request_tool` in a minute. It has its caps
+  for a day and a month (6.11).
+- A limit for `/documents/` downloads (6.6). A blocked `/documents/`
+  request returns HTTP 429 with a `Retry-After` header.
 - Reject any request body larger than 100 KB with HTTP 413.
 
+The numbers of the first three are not set.
+
 ### 6.9 Budget guard
+
+**The budget of rows read: built.** `src/lib/budget.ts` holds it. On
+26 December 2026 the owner changed the rule for the budget of one
+account: it stops every tool but `request_tool`, and not only
+`get_paper`. This part holds the new rule. The change to the code is
+in work on the branch `dev`, and it is not pushed yet.
 
 The guard keeps the bill inside the plan. The plan includes
 25,000,000,000 D1 rows read a month and 50,000,000 rows written. The
 pipeline uses the same plan. One full parse reads about 250 million
 rows. So the server's budget is below the whole plan.
 
-- Before each tool call, read two rows of `mcp_usage_monthly` for the
-  current month: the `'*'` row and the caller's row. Keep them in
-  memory for 60 seconds.
-- If the `'*'` row has `read_row_count >= MONTHLY_ROWS_READ_BUDGET`
-  (default 15,000,000,000): `get_paper` returns an error result with
-  the text `Monthly read budget reached. get_paper is available again
-  on the 1st of next month. The list tools still work.` The other
-  tools still work.
-- If the caller's row has `read_row_count >= CALLER_MONTHLY_ROWS_BUDGET`
-  (default 1,500,000,000): `get_paper` returns `You have reached your
-  monthly read budget.`
-- If the `'*'` row has `search_count >= MONTHLY_SEARCH_BUDGET` (default
-  1,000,000): `search_papers` returns `Monthly search budget reached.
-  search_papers is available again on the 1st of next month. The list
-  tools still work.`
-- If the caller's row has `search_count >= CALLER_MONTHLY_SEARCH_BUDGET`
-  (default 100,000): `search_papers` returns `You have reached your
-  monthly search budget.`
+The budget is the number of rows that the tools read from the papers
+database in one month, in UTC. The number of rows of a call comes
+from D1 itself: `meta.rows_read` of each statement.
+
+| Budget | Config name | Rows read in one month |
+|---|---|---|
+| All accounts together | `MONTHLY_ROWS_READ_BUDGET` | 15,000,000,000 |
+| One `full` account | `FULL_MONTHLY_ROWS_READ_BUDGET` | 1,500,000,000 |
+| One `free` account | `FREE_MONTHLY_ROWS_READ_BUDGET` | 150,000,000 |
+
+**What stops at a budget**
+
+| Budget | What stops | The text of the error result |
+|---|---|---|
+| The budget of one account | Every tool of that account, except `request_tool` | `You have reached your monthly read budget.` |
+| The budget of all accounts together | Only `get_paper`, for every account | `Monthly read budget reached. get_paper is available again on the 1st of next month. The list tools still work.` |
+
+- **The budget of one account.** When the row of the account has
+  `read_row_count` at or above the budget of its plan, every tool
+  stops for that account, except `request_tool`. The other accounts
+  are not stopped.
+- **The budget of all accounts together.** When the `*` row has
+  `read_row_count` at or above `MONTHLY_ROWS_READ_BUDGET`, only
+  `get_paper` stops, for every account. The list tools still work, and
+  the rows that they read still count, in the row of the account and
+  in the total.
+- The budget of the account is checked first. When both budgets are
+  reached, the account gets the text of its own budget.
 - The guard never blocks `request_tool`. It has its own caps (6.11).
+- Everything works again on the 1st of the next month, in UTC.
+- **When the usage is read.** Before a call of any tool but
+  `request_tool`. One statement reads two rows of `mcp_usage_monthly`
+  for the current month and the environment of the server: the `*`
+  row and the row of the account. A call of `request_tool` does not
+  read the usage.
+- The server keeps these numbers in memory for 60 seconds. So a
+  budget can be passed by the calls of one minute.
+- **When the usage cannot be read, the call still works.** The server
+  writes one log line, `Monthly budget check failed: …`. So a broken
+  usage database turns the budget off. The calls of a minute are then
+  the only limit.
+- `list_institutions` reads more rows in one call than `get_paper`:
+  the whole list, about 1,800 rows for 360 institutions in a test. The
+  live number is not measured. A `full` account that calls it all day
+  and all night, at 120 calls a minute, would read about 9,400,000,000
+  rows in a month. Its own budget stops it at 1,500,000,000. So one
+  account cannot reach the total alone. Ten `full` accounts at their
+  own budget reach it, and then `get_paper` stops for every account
+  until the 1st of the next month.
+
+**The budget of searches: not built.** `search_papers` gets a budget
+of its own, for all accounts together and for one account. At the
+first, it returns `Monthly search budget reached. search_papers is
+available again on the 1st of next month. The list tools still work.`
+At the second, it returns `You have reached your monthly search
+budget.` The budget needs a count of searches. The table
+`mcp_usage_monthly` has no such column (6.5).
 
 The usage counts only the server's own work. The Cloudflare dashboard
 shows the whole account. Check it each month after phase 4.
 
 ### 6.10 The monthly usage table
 
-After each call, add the numbers of the call to two rows of
-`mcp_usage_monthly` in one batch: the caller's row and the `'*'` row.
-Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
-1 to `search_count`.
+This part is built. `src/lib/budget.ts` holds the two SQL texts of the
+table `mcp_usage_monthly` (6.5).
 
-### 6.11 `request_tool` moves to D1
+**The database**
 
-- Save the requests in `mcp_tool_requests`, not in the KV namespace
-  `TOOL_REQUESTS`. Remove the KV binding.
-- Look for a recent request of the same caller, email and tool name,
-  and save the new request, in one statement. Then two calls at the
-  same moment cannot both save the same request.
-- Each request gets the `accountId` of the caller (6.3).
-- Two daily caps take the place of `TOOL_REQUEST_DAILY_CAP`:
-  `TOOL_REQUEST_DAILY_CAP_ANON` (5) for an anonymous caller and
-  `TOOL_REQUEST_DAILY_CAP_KEY` (20) for a key caller.
-  `TOOL_REQUEST_MONTHLY_CAP` (1,000) stays.
-- `requests:list` and `requests:set` read and write D1 through the
-  Cloudflare API, with few calls (7.1).
-- The owner decides what to do with the requests in the local KV
-  store.
+- The table is in the D1 database `govbase-mcp-usage`. The binding is
+  `MCP_USAGE`.
+- The database is apart from the papers database `govbase`, and apart
+  from the database of the tool requests.
+- There is one database. The test server and the live server both use
+  it.
+- The database is in the EU jurisdiction, because it holds account
+  IDs.
+- The binding has no `remote` setting. So `bun run dev`,
+  `bun run dev:local` and the tests keep the usage on the local
+  computer, in `.wrangler/state/v3/d1`, and never in Cloudflare.
+
+**The environment**
+
+- Each row has the column `environment`: `dev` for the test server,
+  `production` for the live server. The value comes from the var
+  `ENVIRONMENT` (6.11).
+- Each server reads and writes only the rows of its own environment.
+  So the calls of the test server never count for the live server.
+
+**When the usage is written**
+
+- After each call that ran a tool, the server adds the numbers of the
+  call to two rows: the row of the account, and the `*` row, which is
+  the total of all accounts.
+- One statement writes both rows, with
+  `INSERT ... ON CONFLICT DO UPDATE`.
+- The numbers are 1 call, the rows read, the reads from R2 and the
+  bytes read from R2.
+- The month is the month of the start of the call, in UTC.
+- The write runs after the answer, so the agent does not wait.
+- A call that a check of 6.7 stopped adds nothing.
+- **When the usage cannot be written, the call still works.** The
+  server writes one log line, `Monthly usage write failed: …`, with
+  the name of the tool.
+
+**A change to the table**
+
+- Add a new file to `migrations/mcp-usage/`. Never change a file that
+  was applied.
+- The two servers share the table. So a new file must work with the
+  code that runs on the live server now.
+
+### 6.11 `request_tool` saves in a database of its own
+
+This part is built. The README of `apps/mcp` has the same rules,
+under "`request_tool`: ask for a new tool".
+
+**The database**
+
+- `request_tool` saves each request as one row of the table
+  `tool_requests` (6.5), in the D1 database `govbase-tool-requests`.
+  The binding is `TOOL_REQUESTS`.
+- The database is apart from the papers database `govbase`.
+- There is one database. The test server and the live server both use
+  it.
+- The database is in the EU jurisdiction, because it holds email
+  addresses. A jurisdiction is the part of the world where Cloudflare
+  keeps the data. Nobody can change it after the database is made.
+- Only `request_tool` gets the helper that saves. Every other tool
+  gets a helper that refuses.
+
+**The environment**
+
+- Each row has the column `environment`: `dev` for the test server,
+  `production` for the live server.
+- Each server takes its value from the var `ENVIRONMENT` in
+  `wrangler.jsonc`, never from the request.
+- Each server writes and counts only the rows of its own environment.
+  So a request to one server never counts for the other.
+- With any other value than `dev` or `production`, the server answers
+  no request at all. The table also refuses such a row.
+
+**The limits**
+
+- **The repeat rule.** When the same caller sends the same email and
+  the same tool name again within 24 hours, nothing new is saved. The
+  email is not case-sensitive. The answer has the `request_id` of the
+  first request, and `is_new` is `false`. The repeat rule comes before
+  the caps.
+- **The cap for one account.** One account can save
+  `TOOL_REQUEST_DAILY_CAP` requests a day (default 20).
+- **The cap for all accounts.** All accounts together can save
+  `TOOL_REQUEST_MONTHLY_CAP` requests a month (default 1,000), in one
+  environment.
+- A day and a month are in UTC. At a cap, the tool returns an error
+  text and saves nothing.
+- One SQL statement checks the repeat rule and both caps, and saves
+  the request. So two calls at the same moment cannot both save the
+  same request, or pass a cap.
+
+**The scripts**
+
+```
+bun run requests:list                                  every request, grouped by tool name
+bun run requests:list -- --status new                  only the new requests
+bun run requests:set -- --id <request id> --status accepted
+```
+
+- With no more arguments, the two scripts use the store on the local
+  computer. Its environment is `dev`.
+- With `--environment dev` or `--environment production`, they use
+  the database in Cloudflare. They show and change only the requests
+  of that environment.
+- The scripts run their SQL with `wrangler d1 execute`.
+- When the content of a saved request is damaged, `requests:list`
+  gives its ID at the end.
+
+**On the local computer**
+
+- `bun run dev`, `bun run dev:local` and the tests keep their
+  requests on the local computer, in `.wrangler/state/v3/d1`, and
+  never in Cloudflare. Their environment is `dev`.
+- These commands make the table there when it is missing.
+  `bun run seed:local` does not delete the requests.
+
+**A change to the table**
+
+- Add a new file to `migrations/tool-requests/`. Never change a file
+  that was applied.
+- **One migration changes both servers.** The two servers share the
+  table. So a new file also changes the table of the live server at
+  once. Write it so that it works with the code that runs on the live
+  server now.
 
 ### 6.12 Privacy
 
@@ -874,9 +1166,10 @@ Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
   or store a token, the check key, or the body of the check call
   (6.2).
 - The server stores no data of an account. It sees the `account_id`,
-  a random ID, with each request. That ID goes into the usage event
-  and into a saved tool request. When the site deletes the account,
-  the ID points to nobody.
+  a random ID, with each request. That ID goes into the usage event,
+  into a saved tool request, and into the usage table
+  `mcp_usage_monthly` (6.10), as `caller_id`. When the site deletes
+  the account, the ID points to nobody.
 - The work on personal data (item 4.7 of
   `docs/site-production-todo.md`) must also delete the saved tool
   requests of the `account_id` of a deleted account.
@@ -887,6 +1180,31 @@ Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
   a privacy notice that says why Govbase keeps the address, and for how
   long.
 
+**The stored logs.** Cloudflare stores the log lines of the test
+server and the live server, for 7 days at most. The setting is
+`observability.logs.enabled` in `wrangler.jsonc`, and it is `true`.
+The owner reads the lines in the Cloudflare dashboard: the Worker,
+then its logs.
+
+- A request that works makes no log line. There is a line only when
+  something fails:
+  - `Token check failed: …`, with the reason, for each 503 (6.1);
+  - `Tool failed: …` or `Usage data point failed: …`, with the name of
+    the tool and the error;
+  - `Call limit check failed: …`, `Monthly budget check failed: …` or
+    `Monthly usage write failed: …`, with the error. The tool call
+    still gets its answer (6.8 to 6.10);
+  - an error that the code does not catch. Cloudflare stores it by
+    itself.
+- The rules above hold for every log line.
+- **Cloudflare's own record of each request is off.** Cloudflare
+  names it the invocation log. It holds the request headers, and so
+  the IP address of the caller. The setting is
+  `observability.logs.invocation_logs`, and it is `false`. Keep it
+  off.
+- `observability.redact_query_string` is `true`. So a log of
+  Cloudflare does not hold the part of an address after `?`.
+
 ### 6.13 The test server and the live server
 
 | | Test | Live |
@@ -896,6 +1214,12 @@ Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
 | `SITE_ADDRESS` | `https://dev.govbase.co.uk` | `https://govbase.co.uk` |
 | `TOOL_CHECK_KEY` | The test key | The live key |
 | Usage events | The dataset `mcp_usage_dev` of Workers Analytics Engine | The dataset `mcp_usage` |
+| `ENVIRONMENT` | `dev` | `production` |
+| Tool requests | The database `govbase-tool-requests`, the rows with the `environment` `dev` | The same database, the rows with the `environment` `production` |
+| Usage of the month | The database `govbase-mcp-usage`, the rows with the `environment` `dev` | The same database, the rows with the `environment` `production` |
+| Calls of a minute | `FULL_CALLS` and `FREE_CALLS` in `env.dev`, each with its own `namespace_id` | `FULL_CALLS` and `FREE_CALLS` at the top of the file, each with its own `namespace_id` |
+| Budgets of a month | The three `vars` of 6.9, in `env.dev` | The same three `vars`, at the top of the file |
+| Stored logs | On, without the invocation log (6.12) | The same |
 | Accounts | The test accounts of the test site | The live accounts |
 | Papers | The live database `govbase` and its bucket, read-only | The same |
 
@@ -911,11 +1235,21 @@ Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
   `USAGE`: at the top of the file for the live server, and in
   `env.dev` for the test server. So the usage of the test server never
   mixes with the usage of the live server.
-- `request_tool` saves in the KV namespace `TOOL_REQUESTS` for now.
-  KV is the key-value store of Cloudflare. The binding has no ID in
-  `wrangler.jsonc` yet. With no ID, `wrangler deploy` makes a new
-  namespace by itself. So the owner makes the namespace of each side
-  and puts its ID in `wrangler.jsonc` before the first deploy (6.14).
+- The two servers share the database of the tool requests (6.11).
+  The binding `TOOL_REQUESTS` is in `wrangler.jsonc` two times, at the
+  top of the file and in `env.dev`, with the same database. With no
+  `database_id` and no database, `wrangler deploy` makes a database
+  by itself, with no table. So the owner makes the database and its
+  table before the first deploy (6.14).
+- The two servers share the database of the usage too (6.10). The
+  binding `MCP_USAGE` is in `wrangler.jsonc` two times, with the same
+  database. The same rule holds: the owner makes the database and its
+  table before the next deploy of any server (6.14). With a database
+  that has no table, the budget does not work.
+- The call limits are in `ratelimits` of `wrangler.jsonc` two times,
+  as four entries (6.8).
+- An environment takes no binding and no `vars` from the top of the
+  file. So each change is written in both places.
 - Run `bun run types` after each change to `wrangler.jsonc`.
 - The app gets no deploy workflow. The owner deploys by hand.
 - **On the local computer** there is no site. The tests, `bun run dev`
@@ -923,27 +1257,66 @@ Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
   `test/node/usageLogServer.ts`. The script starts it.
   `scripts/tryLocal.ts` and `test/mcpClient.ts` send a token.
 
-### 6.14 The steps of the owner for the sign in
+### 6.14 The steps of the owner before a deploy
 
 Do the test side first, then the same on the live side. The full list
 is in `docs/site-redesign-references.md`, under "The steps of the
 owner". These are the steps for this app. The README of `apps/mcp`
 has the same steps, under "Before the first deploy".
 
-1. **The KV namespace of `request_tool`.** Make it:
+Steps 1 and 2 are for both sides together. Step 1 is done. Step 2 is
+not done. Do it before the next deploy of any server. The test server
+is deployed, but without the limits. The live server is not deployed.
+
+1. **The database of the tool requests.** This step is for both
+   sides together. Do it one time. Make the database in the EU:
 
    ```
-   cd ~/govbase/apps/mcp && bunx wrangler kv namespace create govbase-tool-requests --env dev
+   cd ~/govbase/apps/mcp && bunx wrangler d1 create govbase-tool-requests --jurisdiction eu
    ```
 
-   Put the ID that the command prints in `wrangler.jsonc`, as `"id"`
-   next to `"binding": "TOOL_REQUESTS"`, in `env.dev`. Then run
-   `bun run types`. Live: the same command without `--env dev`, and
-   the ID goes at the top of the file. With an ID at the top, the
-   store on the local computer gets a new folder, so
+   Put the ID that the command prints in `wrangler.jsonc`, as
+   `"database_id"` under `"database_name": "govbase-tool-requests"`.
+   Put the same ID in two places: at the top of the file, and in
+   `env.dev`. Then run `bun run types`.
+
+   Then make the table:
+
+   ```
+   cd ~/govbase/apps/mcp && bunx wrangler d1 migrations apply govbase-tool-requests --remote
+   ```
+
+   Run this command again after each new file in
+   `migrations/tool-requests/`, before the deploy that needs it. It changes the table of both
+   servers at once (6.11).
+
+   With an ID, the store on the local computer starts empty, so
    `bun run requests:list` no longer shows the requests that were
    saved before. Read them first.
-2. **The check key.** Make one random value for each side with
+2. **The database of the monthly usage.** This step is for both
+   sides together. Do it one time. Make the database in the EU,
+   because it holds account IDs:
+
+   ```
+   cd ~/govbase/apps/mcp && bunx wrangler d1 create govbase-mcp-usage --jurisdiction eu
+   ```
+
+   Put the ID that the command prints in `wrangler.jsonc`, as
+   `"database_id"` under `"database_name": "govbase-mcp-usage"`. Put
+   the same ID in two places: at the top of the file, and in
+   `env.dev`. Then run `bun run types`. With no ID and no database,
+   `wrangler deploy` makes one by itself, with no table, and then the
+   budget does not work.
+
+   Then make the table:
+
+   ```
+   cd ~/govbase/apps/mcp && bunx wrangler d1 migrations apply govbase-mcp-usage --remote
+   ```
+
+   Run this command again after each new file in
+   `migrations/mcp-usage/`, before the deploy that needs it.
+3. **The check key.** Make one random value for each side with
    `openssl rand -base64 32`. Put the same value in both apps:
 
    ```
@@ -953,21 +1326,21 @@ has the same steps, under "Before the first deploy".
 
    Live: the same two commands without `--env dev`, with another
    value.
-3. **The IP rule of the test site.** Only the owner's IP address can
+4. **The IP rule of the test site.** Only the owner's IP address can
    open the test site. Add an exception for the paths
    `/.well-known/oauth-authorization-server` and `/oauth/*`, so that
    the MCP server and the AI tools can reach them. Without it, the
    check call can get 403, and then every MCP call gets 503. Never
    write the IP address in a file.
-4. **The names.** Check in Cloudflare that nothing else uses the names
+5. **The names.** Check in Cloudflare that nothing else uses the names
    `mcp-dev.govbase.co.uk` and `mcp.govbase.co.uk`.
-5. **Deploy the Worker.** Agents never run `wrangler deploy`. Test:
+6. **Deploy the Worker.** Agents never run `wrangler deploy`. Test:
    `bunx wrangler deploy --env dev`. Live: `bunx wrangler deploy`. The
    custom domain in `wrangler.jsonc` makes the DNS record.
 
 ### 6.15 The order of the sign in work
 
-The site is built first, in its steps S1 to S3, because the MCP
+The site is built first, because the MCP
 server needs a real `/oauth/check` to prove anything outside the
 tests. Then this app, on the branch `dev`:
 
@@ -977,8 +1350,8 @@ tests. Then this app, on the branch `dev`:
 | M2 | `AGENTS.md` and `README.md` of the app. The rules "the only outgoing request is the log post" and "`POST /mcp`" change. | `make check` |
 
 M1 stops two things: the path `/mcp`, and every call with no token.
-The owner said yes to this on 26 December 2026. The server was never
-deployed, so the only users of both are the local scripts
+The owner said yes to this on 26 December 2026. At that time no
+server was deployed, so the only users of both were the local scripts
 `bun run dev:local` and `bun run try:local`.
 
 **What the tests cannot prove.** These need the real deploy:
@@ -991,9 +1364,10 @@ deployed, so the only users of both are the local scripts
 
 ### 6.16 Not in the sign in work
 
-- The limits of 6.5 to 6.12 (item 4.5 of
-  `docs/site-production-todo.md`). The sign in gives them what they
-  need: a real `callerId` and `callerType` in every usage event.
+- The limits of 6.7 to 6.10 (item 4.5 of
+  `docs/site-production-todo.md`). They are a piece of work of their
+  own, and they are built. The sign in gives them what they need: a
+  real account ID and a real plan for every call.
 - The work on personal data (item 4.7): a way to delete the data of a
   person, and the email address in the answer of `request_tool`.
 - A stream that stays open, for alerts (item 4.4). The rule for it is
@@ -1009,8 +1383,8 @@ deployed, so the only users of both are the local scripts
 
 `bun run cost:report -- --month 2026-11 --workers-bill 5.00 --d1-bill 0 --r2-bill 0 --search-bill 0 --fixed equal`
 
-The script reads `mcp_usage_monthly` and prints one row for each
-caller:
+The script is not built. It reads `mcp_usage_monthly` (6.5), the rows
+of one `environment`, and prints one row for each caller:
 
 ```
 caller cost = (caller calls    / total calls)    x Workers bill
@@ -1018,6 +1392,10 @@ caller cost = (caller calls    / total calls)    x Workers bill
             + (caller objects  / total objects)  x R2 bill
             + (caller searches / total searches) x search bill
 ```
+
+The table holds the calls, the rows and the objects of each caller,
+and their totals in the `*` row. It does not hold the searches. So
+the last line of the sum cannot be made from the table today.
 
 The search bill is the Vectorize bill and the Workers AI bill of the
 month. `--fixed` sets how to share fixed costs such as the $5 plan
@@ -1034,13 +1412,15 @@ pipeline's calls too. So a script sends few calls.
 The README gets the deploy steps. The owner runs each command:
 
 1. Make the Vectorize index and its two metadata indexes (5.2).
-2. Apply the migrations of the `mcp_` tables.
+2. Make the database `govbase-mcp-usage` and its table. The README
+   has this step already (6.14).
 3. Put in the secrets: `LINK_SIGNING_SECRET` and `IP_HASH_SALT`.
 4. Deploy with `wrangler deploy`.
 
-The README also explains how to change the limits and the budgets,
-how to run the cost report, how to change the model (5.7), and the
-known limit: no keyword search.
+The README also explains how to run the cost report, how to change
+the model (5.7), and the known limit: no keyword search. It explains
+already how to change the limits and the budgets, under "Change a
+limit".
 
 ## 8. Measurements
 
@@ -1088,24 +1468,44 @@ with `wrangler secret put`:
 | `SITE_ADDRESS` | live `https://govbase.co.uk`, test `https://dev.govbase.co.uk` | no |
 | `MCP_ADDRESS` | live `https://mcp.govbase.co.uk`, test `https://mcp-dev.govbase.co.uk` | no |
 | `TOOL_CHECK_KEY` | none | yes |
-| `MONTHLY_ROWS_READ_BUDGET` | `15000000000` | no |
-| `CALLER_MONTHLY_ROWS_BUDGET` | `1500000000` | no |
 | `MONTHLY_SEARCH_BUDGET` | `1000000` | no |
 | `CALLER_MONTHLY_SEARCH_BUDGET` | `100000` | no |
 | `LINK_TTL_SECONDS` | `900` | no |
 | `PUBLIC_BASE_URL` | (the deployed URL) | no |
-| `TOOL_REQUEST_DAILY_CAP_ANON` | `5` | no |
-| `TOOL_REQUEST_DAILY_CAP_KEY` | `20` | no |
+| `ENVIRONMENT` | live `production`, test `dev` | no |
 | `LINK_SIGNING_SECRET` | none | yes |
 | `IP_HASH_SALT` | none | yes |
 
-`TOOL_REQUEST_DAILY_CAP` goes when the two caps of 6.11 come in.
+`ENVIRONMENT` says which server this is (6.11). The two caps of
+`request_tool`, `TOOL_REQUEST_DAILY_CAP` and
+`TOOL_REQUEST_MONTHLY_CAP`, are in `vars` already.
+
+The three budgets of rows read (6.9) are in `vars` already:
+
+| Name | Value |
+|---|---|
+| `MONTHLY_ROWS_READ_BUDGET` | `15000000000` |
+| `FULL_MONTHLY_ROWS_READ_BUDGET` | `1500000000` |
+| `FREE_MONTHLY_ROWS_READ_BUDGET` | `150000000` |
+
+Each has the same value at the top of `wrangler.jsonc` and in
+`env.dev`. When a value is missing or is not a whole number above 0,
+`src/lib/config.ts` uses the value of this table.
+
+The calls of a minute (6.8) are not `vars`. They are in `ratelimits`
+of `wrangler.jsonc`: `FULL_CALLS` with the `limit` 120, and
+`FREE_CALLS` with the `limit` 30.
+
+The two search budgets, `MONTHLY_SEARCH_BUDGET` and
+`CALLER_MONTHLY_SEARCH_BUDGET`, are not built (6.9).
 
 `SITE_ADDRESS`, `MCP_ADDRESS` and `TOOL_CHECK_KEY` are for the sign
 in (6.13). Each has one value in `env.dev` and one for the live
 Worker.
 
-The new bindings are `AI`, `VECTORS` (5.6) and the rate limits (6.8).
+The new bindings are `AI` and `VECTORS` (5.6), and the rate limits
+of 6.8 that are not built. The bindings `MCP_USAGE`, `FULL_CALLS` and
+`FREE_CALLS` are in `wrangler.jsonc` already.
 The pipeline config gets the `embed` values of 5.5.
 
 ## 10. New files
@@ -1120,11 +1520,16 @@ apps/mcp/
     lib/resourceMetadata.ts the file of 6.1
     lib/planAccess.ts       the plan texts and assertMeetingIsOpen (6.4)
     lib/links.ts            sign and check download links
-    lib/budget.ts           budget guard and mcp_usage_monthly updates
+    lib/callLimit.ts        the calls of a minute (6.8), built
+    lib/budget.ts           the budget of a month and the SQL of
+                            mcp_usage_monthly (6.9, 6.10), built
     documents.ts            the /documents/ route
   scripts/                  cost:report
-  migrations/               D1 SQL migrations for the mcp_ tables
+  migrations/tool-requests/ the table tool_requests (6.5), built
+  migrations/mcp-usage/     the table mcp_usage_monthly (6.5), built
   test/paperAccess.test.ts  the guard test of the free plan (6.4)
+  test/callLimit.test.ts    the tests of the calls of a minute, built
+  test/budget.test.ts       the tests of the budget and the usage, built
   test/                     the fake check server (6.13)
 ```
 
@@ -1187,19 +1592,83 @@ Each app's `make check` must pass. Write tests for at least these.
 - The usage event has the `accountId` and the plan of the caller.
 - `test/paperAccess.test.ts`, with its three rules (6.4).
 
-**Limits:**
+**`list_institutions`.** These tests are built, in
+`test/tools/listInstitutions.test.ts`:
 
-- A blocked call by the rate limit and by each budget returns the
-  correct message, and is recorded with its status.
-- `/documents/`: a good link, a bad signature, an expired link, a
-  paper with a current scan.
-- `request_tool` on D1: the tests of the KV store still pass; two
-  calls at the same moment save one request; each daily cap and the
-  monthly cap.
+- `name_contains` finds an institution by a part of its name, in any
+  case, and by the official name in the slug.
+- `total_count` is 0 when nothing matches. It is the total of the
+  matches on each page.
+- A free caller finds only what its plan can read.
+- An empty text and a very long text are refused. `%`, `_`, a quote
+  and SQL are plain text.
+- A call reads no more rows for many words, for a page or for a total
+  than for the plain list.
+
+**The limits (6.7 to 6.10).** These tests are built, in
+`test/callLimit.test.ts`, `test/budget.test.ts` and
+`test/readOnly.test.ts`:
+
+- A full account can make 120 calls in a minute and a free account
+  30, on both servers. The next call is stopped, and the limit opens
+  again after the minute.
+- Each limit of each server counts apart. All tools count together,
+  `request_tool` too.
+- A stopped call is recorded as `rate_limited`, and it reads no row
+  of D1. An account with no plan is not counted.
+- When the count fails, the call goes through with one log line.
+- Each call adds its numbers to the row of the account and to the
+  total row, also when the tool gave an error.
+- At the budget of an account, every tool but `request_tool` stops
+  for that account, and no other account is stopped. At the total
+  budget, `get_paper` stops for every account, and no other tool
+  stops. When both are reached, the account gets the text of its own
+  budget. Just below a budget, the tools work. They open again in the
+  next month.
+- A call that the budget stopped is recorded as `budget_blocked`, and
+  adds nothing to the usage.
+- The rows of the test server never count for the live server, and
+  the other way.
+- The three budgets come from the settings.
+- The usage of an account is read once a minute, and never for
+  `request_tool`.
+- When the usage cannot be read or written, the call works, with one
+  log line.
+- The table `mcp_usage_monthly` has the columns of the README, each
+  with a singular name. It refuses an `environment` that is not a
+  known one. It is read and written by its key.
 - Only `lib/budget.ts` and `lib/toolRequests.ts` hold a write
-  statement.
-- No column of an `mcp_` table has a plural name, by the rule "Column
-  names" of the workspace `AGENTS.md`.
+  statement, and only `tracked.ts` names `MCP_USAGE`.
+
+**The limits that are not built:**
+
+- `/documents/`: a good link, a bad signature, an expired link, a
+  paper with a current scan, and a blocked download.
+- A blocked `search_papers` call by its rate limit and by each search
+  budget returns the correct message, and is recorded with its status.
+- A request body larger than 100 KB gets HTTP 413.
+
+**The tool requests (6.11).** These tests are built:
+
+- A new request is saved with the status `new`. The repeat rule gives
+  the first `request_id` back, and it comes before the daily cap.
+- The daily cap counts one caller and today only. The monthly cap
+  counts all callers and this month only.
+- Many calls at the same moment save one request, and never pass a
+  cap.
+- The requests of the test server stay out of the limits of the live
+  server, and the other way.
+- The table refuses an `environment` and a `status` that are not
+  known ones. A wrong `ENVIRONMENT` stops the server: it answers no
+  request at all.
+- The table has the columns of the README, each with a singular name.
+  Each part of the save uses an index.
+- The source holds one SQL text that writes, and it writes only to
+  `tool_requests`. The requests helper works for `request_tool` and
+  refuses every other tool.
+- The scripts use the store on the local computer unless an
+  environment is given. They list and set only the requests of one
+  environment, and name a damaged request by its ID.
 
 ## 12. Done means
 
@@ -1219,7 +1688,9 @@ Each app's `make check` must pass. Write tests for at least these.
   vector index.
 - Do not add a model that writes text. The embedding model of section
   5 is the only model.
-- Do not add sessions or other state between requests.
+- Do not add sessions or other state between requests. The usage
+  numbers that `budget.ts` keeps for 60 seconds are the one exception
+  (6.9).
 - Do not answer an MCP request that has no valid token.
 - Do not guess a plan. When the check call fails, answer 503.
 - Do not read a table of the site, and do not give, make or store a
@@ -1230,66 +1701,22 @@ Each app's `make check` must pass. Write tests for at least these.
   source in the D1 `sources` table or its `source_sites` table.
 - Do not add a paid service other than those of section 3, or a
   service outside Cloudflare.
-- Do not change a decision in this file without asking me. If a
-  decision cannot work, stop and explain why.
+- Do not change a decision of `docs/mcp-decisions.md` without asking
+  me. If a decision cannot work, stop and explain why.
 
 ## 14. Decisions agreed with the owner
 
-1. Keep the pipeline IDs. A paper ID is 64 lower-case hex characters.
-   A meeting ID is `events.id`. An institution ID is `sources.id`, a
-   UUIDv7.
-2. The tools read the pipeline's tables and files directly. The server
-   has no Cron Trigger, no queue and no parser SDK.
-3. A cursor of `get_paper` is not signed. The server checks the hash
-   of the text and that the offset is the start of a line.
-4. The server's share of the plan: 15 billion rows read a month for
-   the tools, and 2 GB of tables.
-5. The pipeline's `AGENTS.md` names the MCP server as a reader of its
-   tables, so a change of their shape is made with the server in mind.
-   This now covers the `embeddings` table and the vector records.
-6. `request_tool` is the one tool that writes. It writes only to the
-   server's own store. A request never adds a tool by itself.
-7. A tool that reads a paper takes the `meeting_id` with the
-   `paper_id`, and reads the one link of the paper in that meeting by
-   the key of `links`. The pipeline gets no index on
-   `links (document_id)`.
-8. Search is meaning search, with Vectorize and a pipeline step
-   `embed`. Not Cloudflare AI Search. Agreed on 13 December 2026.
-9. The first model is `embeddinggemma-2` at 256 dimensions, the
-   cheapest choice for the first version. A larger size or model comes
-   later, with one full run. Agreed on 13 December 2026.
-10. All papers are embedded. The `embed` step runs after every run,
-    and embeds a paper again only when its text changed. Agreed on 13
-    December 2026.
-
-Agreed on 26 December 2026, for the sign in of AI tools:
-
-11. The site is the authorization server, and the MCP server is a
-    resource server. The sign in is built on the Worker now.
-12. The MCP server asks the site about the token of each request, with
-    the check call. A changed plan and a removed grant act at the
-    next call. When the site is down, the MCP server answers 503.
-13. Open access ends. A call with no token is refused. MCP is at `/`,
-    and the path `/mcp` is gone. There is no API key, no caller
-    without a name and no auth mode.
-14. The test MCP server reads the live database `govbase` and its
-    bucket, read-only. The accounts stay test accounts.
-15. An access token lives 1 hour. A grant, which is one press of
-    "Allow", ends 90 days after its last use.
-16. For the first deploy, `request_tool` saves in its KV namespace,
-    which gets an ID on each side.
-17. A plan that is `past_due` is a full plan. A plan that is `unpaid`
-    or `paused` is free.
-18. The plan comes from the store of the site. The site does not ask
-    Stripe at a check, so a plan that ended while a webhook was missed
-    stays full until the person opens the site.
-19. A free account gets only the papers of meetings in 2023. The `db`
-    helper holds this rule (6.4).
-20. The plan text of 6.4, and the sentence that the server
-    instructions get for a free caller.
-21. The text for an account with no plan (6.4).
+The decisions of the owner are in `docs/mcp-decisions.md`. That file
+is the one list: what is decided, on which date, and what is not
+decided yet. This file holds no list of its own. When the owner
+decides something about the server, add it to that file on the same
+day, and change this file to match.
 
 ## 15. Open questions
+
+`docs/mcp-decisions.md` has the same questions, under "Not decided
+yet". When the owner answers one, remove it here and there, and write
+the answer in both files.
 
 1. Keyword search (5.9). The owner wants to talk about it first.
 2. The order of the phases (section 2). This draft puts search before
@@ -1298,15 +1725,20 @@ Agreed on 26 December 2026, for the sign in of AI tools:
    (5.4). Is that enough?
 4. The passage size of 300 words, and the title line in the embedded
    text (5.3). These are my choices. Phase 1 can test them on a sample.
-5. Which D1 database and which index the deployed server reads. Today
-   the server reads `govbase`, the database that the pipeline's dev
-   config writes.
-6. The limits for a free and a full account. The numbers of 6.8 and
-   the daily caps of 6.11 are written for a caller with a key and a
-   caller without a name. Those two kinds of caller are gone.
-7. The stored logs of the Worker. `wrangler.jsonc` of `apps/mcp` has
-   no `observability` setting. Does Cloudflare keep the logs of the
-   deployed server, and for how long?
+5. Which vector index the deployed server reads (5.2). The database is
+   decided: the server reads `govbase`, the one for live use (item 2.8
+   of `docs/site-production-todo.md`).
+6. Are the words of the new description of `list_institutions` right?
+   They wait for the owner's yes. The `AGENTS.md` of `apps/mcp` says
+   that the owner agrees the tool descriptions.
+7. On the free plan, a name search for a council with no meeting in
+   2023 gives a `total_count` of 0, with no word about the full plan.
+   Is that right?
+8. The numbers of the limits that are not built: the limit of
+   `search_papers`, the limit of `request_tool` in a minute, the limit
+   of downloads (6.8), and the two search budgets (6.9).
+9. Where the server runs later, if not on the Worker (6.1).
+10. How the cost report shares fixed costs: `equal` or `usage` (7.1).
 
 ## 16. Not checked for this draft
 
@@ -1327,6 +1759,10 @@ Agreed on 26 December 2026, for the sign in of AI tools:
 - The Workers limits on CPU time and memory for one call.
 - Whether MCP clients ask the user before each call of a tool that is
   not read-only.
+
+- The limits on a deployed server. The test server is deployed
+  without them. No real AI tool has met a limit, and the Rate Limiting
+  binding has run only in the local Workers runtime.
 
 For the sign in of AI tools, only a real deploy can prove these:
 

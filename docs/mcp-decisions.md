@@ -1,0 +1,142 @@
+# Govbase MCP server: what is decided
+
+Last change: 26 December 2026.
+
+This file lists every decision that the owner made about the Govbase
+MCP server, `apps/mcp`. It is the one list. No other file keeps a list
+of these decisions.
+
+The MCP server is the program that lets an AI tool, such as Claude or
+ChatGPT, read the papers of Govbase. MCP is short for Model Context
+Protocol, a standard way for an AI tool to call tools on a server.
+
+## The rules of this file
+
+1. When the owner decides something about the MCP server, add it here
+   on the same day. Then change `docs/mcp-server-spec.md` to match.
+2. Write only a decision that the owner made. A choice of an agent is
+   not a decision. When you are not sure, put it under "Not decided
+   yet".
+3. Write only the decisions in force. When a new decision takes the
+   place of an old one, change the row. Do not keep the old one.
+4. One decision is one row: the decision in one or two short
+   sentences, the date, and where the detail is.
+5. When the owner answers a question of "Not decided yet", move it to
+   its group as a decision.
+6. Write no database ID, no secret and no IP address in this file.
+
+In the tables, "spec" is `docs/mcp-server-spec.md`, "site doc" is
+`docs/site-redesign-references.md`, and "README" is the `README.md`
+of `apps/mcp`. "No date" means that no file holds the date of the
+decision.
+
+## 1. What the server is
+
+| Decision | Date | Detail |
+|---|---|---|
+| The MCP server is what Govbase sells. | 25 December 2026 | site doc, "Decisions of the owner" |
+| The server keeps the IDs of the pipeline. The pipeline is the app that collects the papers. A paper ID is 64 lower-case hex characters. A meeting ID is `events.id`. An institution ID is `sources.id`. | No date | This file |
+| The tools read the tables and the files of the pipeline directly. The server has no timed job, no queue and no parser SDK. | No date | spec 3 and 4 |
+| A tool that reads a paper takes the `meeting_id` with the `paper_id`. The pipeline gets no index on `links (document_id)` for this. | No date | README, "The tools" |
+| A cursor of `get_paper` is not signed. A cursor is the text that lets an agent read on from a place. The server checks the hash of the text, and that the place is the start of a line. | No date | README, "How `get_paper` reads a paper" |
+| The `AGENTS.md` of the pipeline names the MCP server as a reader of its tables. So a change of their shape is made with the server in mind. This also covers the `embeddings` table and the vector records of search. | No date | `apps/pipeline/AGENTS.md` |
+
+## 2. The sign in of AI tools
+
+| Decision | Date | Detail |
+|---|---|---|
+| An AI tool signs in with OAuth. OAuth is a standard way for an app to ask a person for access. The app never sees a password. | 25 December 2026 | spec 6.1 |
+| The address of the live MCP server is `https://mcp.govbase.co.uk`. The docs page of the site is the source of truth for it. | 25 December 2026 | site doc, "Decisions of the owner" |
+| The site gives the sign in: it asks the person, and it gives the tokens. The MCP server only checks the token of each request. A token is a long random text that proves what a tool may do. The MCP server is built on a Cloudflare Worker now. | 26 December 2026 | spec 6.1 |
+| The MCP server asks the site about the token of each request. A changed plan and a removed access act at the next call. When the site is down, the MCP server answers 503, which means "try again later". It never guesses a plan. | 26 December 2026 | spec 6.2 |
+| Open access has ended. A call with no token is refused. The server answers at `/`, and the path `/mcp` is gone. There is no API key and no caller without a name. | 26 December 2026 | spec 6.1 |
+| An access token lives 1 hour. A grant, which is one press of "Allow", ends 90 days after its last use. Then the person presses "Allow" again. | 26 December 2026 | site doc, "How the sign in of an AI tool is built" |
+| When the person presses "Do not allow", they go back to the AI tool, with an error. | 26 December 2026 | site doc, "The flow of `/allow/`" |
+| The error page of `/allow/` says: "This link from your AI tool did not work. Start again in your AI tool." | 26 December 2026 | site doc, "The flow of `/allow/`" |
+| The table `tool_grants` of the site has two more indexes: `tool_grants_by_client` on `client_id`, and `tool_grants_by_end` on `ends_at_unix_ms`. | 26 December 2026 | site doc, "How the sign in of an AI tool is built" |
+
+## 3. Plans and the free plan
+
+A plan is what an account may read. `full` is every paper. `free` is
+the free plan. `none` means that the person did not finish joining.
+
+| Decision | Date | Detail |
+|---|---|---|
+| The free plan is the MCP server with the papers of 2023 only. It is an order of £0 on Stripe, and it has the page `/free/`. | 25 December 2026 | site doc, "Decisions of the owner" |
+| A free account gets only the papers of meetings in 2023. The date of the meeting decides. One place in the code holds this rule for every tool: the `db` helper. | 26 December 2026 | spec 6.4 |
+| A plan with a late payment (`past_due` on Stripe) is a full plan. A plan that is `unpaid` or `paused` is free. | 26 December 2026 | spec 6.2 |
+| The plan comes from the store of the site. The site does not ask Stripe at a check. So a plan that ended while a message of Stripe was missed stays full until the person opens the site. | 26 December 2026 | spec 6.2 |
+| The text for a free account that asks for more: "This is outside the free plan of Govbase, which has only the papers of meetings in 2023. The full plan has every paper. Tell the user, and give them this address:", then the address of `/plan/`. | 26 December 2026 | spec 6.4 |
+| For a free account, the instructions of the server get one more sentence: "This account has the free plan: it has only the papers of meetings in 2023." | 26 December 2026 | spec 6.4 |
+| The text for an account with no plan: "This Govbase account has no plan yet. Finish joining at", then the address of `/plan/`. | 26 December 2026 | spec 6.4 |
+| A free account gets the plan text for a list of meetings only when there are "other meetings". These are only the meetings that the same call would list for a full account. When there are none, the free account gets an empty list. | 26 December 2026 | spec 6.4 |
+
+## 4. Limits and budgets
+
+| Decision | Date | Detail |
+|---|---|---|
+| Each account has two limits: the calls in one minute, and a budget of database rows read in one month. | 26 December 2026 | spec 6.7 to 6.10 |
+| The calls in one minute, all tools together: 120 for an account with the full plan, and 30 for an account with the free plan. | 26 December 2026 | spec 6.8 |
+| The budget of all accounts together is 15,000,000,000 rows read a month. The server's own tables stay below 2 GB. | No date | spec 3 and 6.9 |
+| The budget of one account is 1,500,000,000 rows read a month with the full plan, and 150,000,000 with the free plan. | 26 December 2026 | spec 6.9 |
+| When an account reaches its own budget of the month, every tool stops for that account, except `request_tool`. | 26 December 2026 | spec 6.9 |
+| When all accounts together reach the total budget, only `get_paper` stops, for every account. | 26 December 2026 | spec 6.9 |
+
+## 5. The server's own data
+
+D1 is the database of Cloudflare. The papers are in the D1 database
+`govbase`.
+
+| Decision | Date | Detail |
+|---|---|---|
+| `request_tool` is the one tool that writes. It writes only to the server's own store. A request never adds a tool by itself. | No date | spec 3 and 6.11 |
+| The tool requests are in one D1 database of their own, `govbase-tool-requests`. It is not connected to the papers database `govbase`. The test server and the live server both use it. | 26 December 2026 | spec 6.11 |
+| The usage of each month is in one D1 database of its own, `govbase-mcp-usage`. The test server and the live server both use it. | 26 December 2026 | spec 6.10 |
+| Both databases have the column `environment`. It holds `dev` for the test server or `production` for the live server. Each server reads, writes and counts only its own rows. | 26 December 2026 | spec 6.10 and 6.11 |
+| Cloudflare stores the log lines of the server. Cloudflare's own record of each request stays off, because it holds the IP address of the caller. | 26 December 2026 | spec 6.12 |
+
+## 6. Tools
+
+| Decision | Date | Detail |
+|---|---|---|
+| `list_institutions` gives `total_count` on every page, and it has the optional input `name_contains`, which finds an institution by its name. | 26 December 2026 | spec 1 |
+
+## 7. Search
+
+Search is not built yet.
+
+| Decision | Date | Detail |
+|---|---|---|
+| Search is meaning search: it finds text with a meaning near the question, also when the words differ. It uses Vectorize, the vector database of Cloudflare, and a pipeline step named `embed`. It does not use Cloudflare AI Search. | 13 December 2026 | spec 5.1 |
+| The first model is `embeddinggemma-2` with 256 dimensions. It is the cheapest choice for the first version. A larger size or a larger model comes later, with one full run. | 13 December 2026 | spec 5.2 and 5.7 |
+| All papers are in the search. The `embed` step runs after every run of the pipeline. It works on a paper again only when the text of the paper changed. | 13 December 2026 | spec 5.5 |
+
+## 8. Deploy: the test server and the live server
+
+| Decision | Date | Detail |
+|---|---|---|
+| The database `govbase` is the one for live use. The MCP server reads it. | 26 December 2026 | `docs/site-production-todo.md`, item 2.8 |
+| The test server reads the live database `govbase` and its file store, read-only. Its accounts stay test accounts. | 26 December 2026 | spec 6.13 |
+
+## Not decided yet
+
+1. Are the words of the new description of `list_institutions` right?
+2. On the free plan, a name search for a council with no meeting in
+   2023 finds nothing. Should the answer say that the full plan has
+   more?
+3. Does Govbase get keyword search, which finds the exact words of a
+   question? The owner wants to talk about it first. (spec 5.9)
+4. Is the order of the work right: search first, then the download
+   route and the last limits, then the deploy? (spec 2)
+5. A paper of two meetings is found in search only through its first
+   meeting. Is that enough? (spec 5.4)
+6. Are a passage size of 300 words, and the title line in the text
+   that is embedded, right? An agent chose them. (spec 5.3)
+7. Which vector index does the deployed server read? (spec 5.2)
+8. What are the numbers of the limits that are not built: the limit
+   of `search_papers`, the limit of `request_tool` in a minute, the
+   limit of downloads, and the two search budgets? (spec 6.8 and 6.9)
+9. Where does the MCP server run later, if not on a Cloudflare
+   Worker? (spec 6.1)
+10. In the cost report, how are fixed costs shared between the
+    accounts: the same for each, or by use? (spec 7.1)

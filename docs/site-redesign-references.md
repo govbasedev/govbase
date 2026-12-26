@@ -98,7 +98,7 @@ Made on 26 December 2026, for the sign in of AI tools. The details are in
 | How the MCP server learns the plan | It asks the site about the token of each request, with the check call. A changed plan and a removed grant act at the next call. When the site is down, the MCP server stops |
 | The papers of the test MCP server | It reads the live papers, read-only. The accounts stay test accounts |
 | How long the sign in of a tool lives | An access token lives 1 hour. A grant ends 90 days after its last use. Then the person presses "Allow" again |
-| The store of `request_tool` | It keeps its store on the MCP server for now |
+| The store of `request_tool` | It saves in one D1 database of its own, `govbase-tool-requests`, apart from the papers database. The test MCP server and the live one both use it. The column `environment` holds `dev` or `production`, and each server writes and counts only its own rows |
 | A late payment | A plan that is `past_due` on Stripe is a full plan. A plan that is `unpaid` or `paused` is free |
 | A missed webhook | The check call reads the plan from the store of the site, and does not ask Stripe. A plan that ended while a webhook was missed stays full until the person opens the site. The test site has no webhook |
 | "Do not allow" | The person goes back to the AI tool, with an error |
@@ -113,9 +113,8 @@ Made on 26 December 2026, for the sign in of AI tools. The details are in
 ## The pages and their state
 
 This is the list of pages to do. Only the owner can mark a page as done.
-"Done" means that the owner agreed to the design. `/join/`, `/welcome/`,
-`/plan/`, `/free/` and `/account/` are built in `apps/site`, on the branch
-`dev`. No other page is built yet, so a link to one answers 404.
+"Done" means that the owner agreed to the design. Every page of the table
+below is built in `apps/site`, on the branch `dev`.
 
 A page that is done is locked. Do not change its words, its layout or its
 look without a clear yes from the owner. This also covers a change to a
@@ -1233,27 +1232,17 @@ in the last one are examples.
 The site decides the plan in a new file, `readToolPlan.ts`, beside
 `readAccount.ts`.
 
-#### The order of work
+#### What only a real deploy can prove
 
-| Step | What the coder builds | Proved by |
-| --- | --- | --- |
-| S1 | The migration `0004`. Pure files with tests: `chooseAllowForm.ts`, `toolReturns.ts`, `readToolPlan.ts`, `checkReturnAddress.ts`, `readToolFile.ts` (the fetch of a tool file, with a fake `fetch`), `saveToolAsk.ts`, `answerToolAsk.ts`, `swapToolCode.ts`, `refreshToolGrant.ts`, `checkToolToken.ts`. `MCP_ADDRESS` in `vars`, and `TOOL_CHECK_KEY` in `src/worker.d.ts` | `bun test`, with `openLocalStore()` |
-| S2 | The routes: `.well-known/oauth-authorization-server.ts`, `oauth/register.ts`, `oauth/token.ts`, `oauth/revoke.ts`, `oauth/check.ts`. The page `allow.astro` with its three forms and the error page. The ask cookie in `pageCookies.ts`. The hook in `account.astro`. `ALLOW_PATH` in `routePaths.ts`. The styles from `design/site/allow/` | A new `test/builtAllowFlow.check.ts`. With `tools/pretendSignIn.ts`, it runs the whole flow as a pretend tool: register, `/allow/`, the way through the join flow, Allow, token, refresh, check, revoke, and each refusal of "The security points" |
-| S3 | `AGENTS.md` and `README.md` of the site: the new pages, the new secret, and the check call | `make check` and `bun run test:pages`, also with `CLOUDFLARE_ENV=dev` |
+The site half is built, on the branch `dev` of `apps/site`. Its tests prove
+every rule of "The rules of the first request", "The check call" and "The
+security points", and the three forms of the page. These things still need a
+check on a real deploy:
 
-No step stops a thing that works today. The pages are new.
-
-The tests alone can prove every rule of "The rules of the first request",
-"The check call" and "The security points", and the three forms of the page.
-The schema of the check answer is tested with the four example bodies.
-
-**The coder must check these:**
-
-- That Astro serves a route in a folder named `.well-known`. Prove it in the
-  first test of the built pages. That it also works on Cloudflare needs the
-  real deploy.
+- That the route in the folder `.well-known` also works on Cloudflare. The
+  test of the built pages proves it only on the local computer.
 - That the exception to the IP rule works, and whether a call from the MCP
-  Worker to the site meets the IP rule at all. This needs the real deploy.
+  Worker to the site meets the IP rule at all.
 - Which of the seven tools use a tool file, a registration or a client
   secret, what name and return address each one sends, and if it sends
   `resource`. Nobody has tested this. The owner tests it with the real tools
@@ -1299,7 +1288,7 @@ those of `site-production-todo.md`.
 - The work on personal data (item 4.7). It must delete the row in
   `accounts`, which also removes the rows in `tool_asks`, `tool_grants` and
   `tool_tokens`, and the saved tool requests of that `account_id` in the
-  store of the MCP server.
+  database `govbase-tool-requests` of the MCP server.
 - A token request from a script in a browser, a client secret, a scope other
   than `papers`, and "remember this tool".
 
@@ -1530,10 +1519,9 @@ question 4 come from the same list as everywhere else.
 - Test each of the six example questions on the MCP server.
 - Finish the MCP server, the accounts and the payment. The join flow
   promises all three.
-- Open the address `https://mcp.govbase.co.uk`. Today the server in
-  `apps/mcp` answers at the path `/mcp`, and its `wrangler.jsonc` gives it
-  no address of its own. It must have this address and answer at `/`
-  before a person can use it.
+- Open the address `https://mcp.govbase.co.uk`. The server in `apps/mcp`
+  answers at `/`, and its `wrangler.jsonc` names this address. The live
+  server must be deployed before a person can use it.
 - Collect the papers of 2023, then count them in the live database. The
   pipeline can do this today: `tools/vps/runPeriod.sh` in `apps/pipeline`
   collects the meetings of past dates.

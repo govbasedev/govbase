@@ -128,16 +128,17 @@ result.
 - [x] **4.1 The six new pages:** `/`, `/docs/`, `/articles/`, the page of an
   article, `/privacy/` and `/terms/`. Built and pushed on 26 December 2026, on the
   branch `dev`. Starlight, the old template, is removed, so the old look has stopped.
-- [ ] **4.2 The sign in of AI tools:** the page `/allow/`, and the sign in on
+- [x] **4.2 The sign in of AI tools:** the page `/allow/`, and the sign in on
   the MCP server. The server must know which plan a person has, and give a free
   person only the papers of 2023. It must answer at
   `https://mcp.govbase.co.uk`.
-  **In progress.** On 26 December 2026 you said yes to the design:
+  **Built.** On 26 December 2026 you said yes to the design:
   - The site gives out the sign in of AI tools. The MCP server stays a
     Cloudflare Worker for now, and asks the site about each request.
   - The test MCP server reads the live papers.
   - A token lives 1 hour. A person signs in again after 90 days.
-  - `request_tool` keeps its store for now.
+  - `request_tool` saves in one database of its own, `govbase-tool-requests`,
+    for the test server and the live server.
   - A person with a late payment keeps the full plan.
   - The test site may show a plan that is a little out of date.
   - "Do not allow" sends the person back to the tool with an error.
@@ -148,16 +149,31 @@ result.
   The design goes into `docs/mcp-server-spec.md` and
   `docs/site-redesign-references.md`. The build is `apps/site` first, then
   `apps/mcp`, on the branch `dev`.
-  The half in `apps/site` was pushed to `dev` on 26 December 2026. The half in
-  `apps/mcp` is built and not committed yet. The sign in works only after
-  both halves are deployed, `TOOL_CHECK_KEY` is set on both sides, and the IP
-  rule of the test site lets AI tools reach the sign in addresses.
+  Both halves were pushed to `dev` on 26 December 2026. The test MCP server
+  is deployed at `https://mcp-dev.govbase.co.uk`. `TOOL_CHECK_KEY` is set on
+  both sides, and the IP rule of the test site lets AI tools reach the sign in
+  addresses. A call with a made-up token gets 401, so the server can ask the
+  site about a token. On the same day you connected Claude to the test
+  server, pressed "Allow", and got an answer with real meetings and papers
+  of December 2026. Not proved yet: the free plan with a real AI tool (item
+  7.5), the other six AI tools (item 7.4), and the live MCP server at
+  `https://mcp.govbase.co.uk` (item 8.1).
 - [ ] **4.3 Search by topic.** The plan is in section 5 of
   `docs/mcp-server-spec.md`. The pages promise it.
 - [ ] **4.4 Alerts.** The pages promise them, but no plan is written yet. Claude
   writes the plan first, and you say yes to it before the build.
 - [ ] **4.5 The limits of the MCP server.** Each person gets a limit on the
   number of calls, so that one person cannot cost us a lot.
+  **Built and pushed, not deployed yet.** Claude built it on 26 December
+  2026, and the code is pushed to the branch `dev` of `apps/mcp`. The design
+  is in sections 6.7 to 6.10 of `docs/mcp-server-spec.md`. On 26 December 2026
+  you said yes to the numbers, the calls in a minute and the budgets of a
+  month, and to the new database. The decisions are in
+  `docs/mcp-decisions.md`. Left to do:
+  - You make the new database `govbase-mcp-usage`. The steps are in the
+    README of `apps/mcp`, under "Before the first deploy".
+  - A deploy of the test server.
+  - A test with a real AI tool.
 - [ ] **4.6 The money rules.** The law asks for each of these:
   - A cancel in the first 14 days ends the plan and gives the money back.
   - A person gets an email within 24 hours after they cancel. This needs a
