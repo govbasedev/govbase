@@ -454,7 +454,10 @@ are a proposal.
   say this.
 - A person who joined with Google and comes back with Microsoft gets a
   second account. So the page keeps in the browser which button the person
-  used last, and says it under that button.
+  used last. That button has a small yellow label on its edge, "Last used". The
+  label is a part of the button, so it cannot belong to the other one. The
+  idea comes from
+  [Searchable](https://mobbin.com/screens/d56b974a-2a8c-4522-8c2a-7092dcabcd1a).
 - We give the email address to Stripe, so that the person does not type it
   again.
 - A person who has no account with either company cannot join. A person can

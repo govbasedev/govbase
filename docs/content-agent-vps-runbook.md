@@ -658,7 +658,7 @@ Good: the list has `govbase` and `govbase-articles`. Keep `--jurisdiction eu`: i
 
 The site is a Worker, as `pipeline-workers` is. GitHub needs a Cloudflare token to deploy it.
 
-1. **Browser.** Open the Cloudflare dashboard, then **Manage account**, then **Account API tokens**, then **Create Token**. Choose the template **Edit Cloudflare Workers**. Remove the two lines **Workers KV Storage** and **Workers R2 Storage**: with them the token could change every file of the pipeline. Choose your account, and the zone `govbase.co.uk` only. Give it the name `govbase-site-deploy`. Create it and copy it.
+1. **Browser.** Open the Cloudflare dashboard, then **Manage account**, then **Account API tokens**, then **Create Token**. Choose the template **Edit Cloudflare Workers**. Remove the two lines **Workers KV Storage** and **Workers R2 Storage**: with them the token could change every file of the pipeline. Add the line **Account**, **D1**, **Edit**: the deploy makes the tables of the accounts with it. Choose your account, and the zone `govbase.co.uk` only. Give it the name `govbase-site-deploy`. Create it and copy it.
 2. **Mac.** This command asks for the token. Paste it there.
    ```
    gh secret set CLOUDFLARE_API_TOKEN --repo govbasedev/site

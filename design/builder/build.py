@@ -1,4 +1,4 @@
-import json, os, re, sys, html
+import json, os, re, sys, html, zlib
 OUT = sys.argv[1]
 e = html.escape
 MARK = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="{box}"/><rect x="7" y="8" width="18" height="3.5" fill="{line}"/><rect x="7" y="14.25" width="18" height="3.5" fill="#ffe45c"/><rect x="7" y="20.5" width="11" height="3.5" fill="{line}"/></svg>'
@@ -76,7 +76,7 @@ def write(path, text):
         raise SystemExit(f"{path} is done and locked. The owner must say yes before it changes.")
     full = os.path.join(OUT, path)
     for name in ("site.css", "site.js", "welcome.js", "join.js"):
-        text = text.replace(f'"/{name}"', f'"/{name}?v={int(os.path.getmtime(os.path.join(OUT, name)))}"')
+        text = text.replace(f'"/{name}"', f'"/{name}?v={zlib.crc32(open(os.path.join(OUT, name), "rb").read())}"')
     os.makedirs(os.path.dirname(full), exist_ok=True)
     open(full, "w", encoding="utf-8").write(text)
 
@@ -533,7 +533,7 @@ def enter():
   <div class="enter-box">
     <h1 tabindex="-1">{title}</h1>
     <p class="lead">We’ll use this to connect your AI agents to Govbase.</p>
-    <div class="companies">{"".join(f'<div><button class="company" type="button" data-company="{name}">{mark}Sign in with {name}</button><p class="small" data-last="{name}" hidden>You used this last time.</p></div>' for name, mark in COMPANIES)}</div>
+    <div class="companies">{"".join(f'<button class="company" type="button" data-company="{name}">{mark}Sign in with {name} <span class="last-used" data-last="{name}" hidden>Last used</span></button>' for name, mark in COMPANIES)}</div>
     <p class="small">New accounts are subject to our <a href="/terms/">terms &amp; conditions</a> and <a href="/privacy/">privacy policy</a>.</p>
   </div>
 </main>
