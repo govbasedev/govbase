@@ -121,7 +121,10 @@ Do not start the next phase until I say so.
 1. **Measure** (section 8). It needs the pipeline's data on the live
    database.
 2. **Search** (section 5): the pipeline step `embed`, the Vectorize
-   index, and the tool `search_papers`.
+   index, the tool `search_papers`, and the tool `list_meetings`
+   (5.10). This is item 4.3 of `docs/site-production-todo.md`. The
+   work in `apps/pipeline` comes first, then the work in `apps/mcp`.
+   Keyword search (5.9) is not a part of it.
 3. **The download route and the limits that are left** (6.6, 6.8 and
    6.9): the `/documents/` route with its limit, the limits of
    `search_papers`, the limit of `request_tool` in a minute, and the
@@ -177,6 +180,16 @@ its design on 26 December 2026. Its order of work is in 6.15.
    the extract of a search result from the files of the paper in R2.
 
 ## 5. Search
+
+Section 5 is item 4.3 of `docs/site-production-todo.md`, search by
+topic. The owner agreed its scope on 26 December 2026:
+
+- meaning search, with the tool `search_papers` (5.1 to 5.8);
+- one more tool with no vectors, `list_meetings`, which gives the
+  latest meetings of all institutions (5.10);
+- keyword search waits (5.9).
+
+5.11 says what meaning search does not do.
 
 ### 5.1 How it works
 
@@ -332,19 +345,36 @@ new and the changed papers.
 
 ### 5.6 The tool `search_papers`
 
-**Description (use this text):**
-> Search the text of all meeting papers by meaning. Give what you are looking for in plain words, for example "plans to close a primary school" or "cuts to library opening hours". Results are ranked by meaning, not by exact words, so check names, numbers and dates in the text. You can filter by institution_id and by meeting date. Returns the best papers, each with one short extract, its meeting, its council, and a cursor. To read on from the extract, call get_paper with the paper_id, the meeting_id and that cursor.
+**Why it has these inputs and outputs.** A real request in
+`govbase-tool-requests` asked for them. An agent looked for council
+procurement papers. It made 23 calls and covered 8 of 357
+institutions. It asked for a search across institutions, a sort by
+date, a filter by a list of institutions, and `source_url` in each
+result.
 
-- **Input:** `query` (3 to 500 characters), `institution_id?`,
-  `date_from?`, `date_to?`, `limit?` (default 10, maximum 20).
+**Description.** These words wait for the owner's yes. The `AGENTS.md`
+of `apps/mcp` says that the owner agrees the tool descriptions.
+> Search the text of all meeting papers by meaning. Give what you are looking for in plain words, for example "plans to close a primary school" or "cuts to library opening hours". Results are ranked by meaning, not by exact words, so check names, numbers and dates in the text. You can filter by institution_ids and by meeting date. Set sort to newest to get the best matches in the order of their meeting date, newest first. This is not a list of all papers by date: it puts only the best matches in date order. When you want recent papers, give date_from and date_to. Returns at most 20 papers and no next page, so the results are never a complete list. Each paper has one short extract, its meeting, its council, a cursor, and source_url, the address of the original paper. To read on from the extract, call get_paper with the paper_id, the meeting_id and that cursor.
+
+- **Input:** `query` (3 to 500 characters), `institution_ids?`,
+  `date_from?`, `date_to?`, `sort?`, `limit?` (default 10, maximum
+  20).
+  - `institution_ids` is a list of 1 to 20 institution IDs. Only the
+    papers of these institutions are searched. One ID is a list of
+    one. The maximum of 20 is to check against the limits of
+    Vectorize filters (section 16).
+  - `sort` is `meaning` or `newest`. The default is `meaning`: the
+    best match comes first. `newest` puts the best matches in the
+    order of their meeting date, newest first. The two values are not
+    agreed words. They wait for the owner's yes with the description.
 - **Output:** `{ results: [{ paper_id, meeting_id, institution_id,
   institution_name, meeting_date, meeting_title, paper_title, score,
-  extract, cursor }] }`
+  extract, cursor, source_url }] }`
 - **How:**
   1. Get the embedding of `query` from Workers AI, through the `AI`
      binding, with the model and the dimensions of the index.
   2. Ask the index for the 50 nearest vector records, with their
-     metadata. Filter on `source_id` when `institution_id` is given,
+     metadata. Filter on `source_id` when `institution_ids` is given,
      and on `event_day` when a date is given.
   3. Keep the best vector record of each paper.
   4. Read the paper rows of these papers from D1. Drop a paper that is
@@ -352,15 +382,27 @@ new and the changed papers.
      `hash` of its vector record. Read the link and the meeting of
      each paper by the key of `links`, with the `meeting_id` of the
      vector record, and the institution name from `sources`.
-  5. Take the first `limit` papers, in the order of `score`.
-  6. For each one, read a short range of the document file from
+  5. Put the papers in order. For `meaning`: by `score`, best first.
+     For `newest`: by the date of the meeting, newest first. A meeting
+     with no date comes last. Papers with the same date are in the
+     order of `score`.
+  6. Take the first `limit` papers.
+  7. For each one, read a short range of the document file from
      `offset`, and make the extract: the first `SEARCH_EXTRACT_WORDS`
      words of the passage, with the scan words when the scan is
      current.
-  7. Make the `get_paper` cursor from the paper ID, the hash, the
+  8. Make the `get_paper` cursor from the paper ID, the hash, the
      offset and the table head of the vector record. `get_paper`
      checks it as it checks every cursor.
-- An unknown `institution_id` gives the same error as in
+- **`newest` is not a list by date.** It sorts only the papers that
+  step 2 found: the best matches of the question. A newer paper that
+  matches less well is not in the results. An agent that wants recent
+  papers gives `date_from` and `date_to`. Then step 2 looks only at
+  the papers of those days.
+- `source_url` is the `links.url` of the paper in its first meeting:
+  the address of the original paper on the site of the institution.
+  The server returns it as text and never fetches it (section 3).
+- An unknown ID in `institution_ids` gives the same error as in
   `list_meetings_by_institution`.
 - `meeting_date` is an empty text for a meeting with no date. A date
   filter leaves such a paper out.
@@ -373,16 +415,20 @@ new and the changed papers.
 - The tool reaches Workers AI and Vectorize only through a `search`
   helper that the wrapper gives. The helper can make an embedding and
   query the index. It has no method that writes to the index.
-- The tool reads `open_events`, never `events`, and it is in the list
-  of the test `test/paperAccess.test.ts` (6.4).
+- **The free plan.** A free account gets only papers of meetings in
+  2023, by the same rule as the other tools (6.4). The tool reads
+  `open_events`, never `events`, and it is in the list of the test
+  `test/paperAccess.test.ts`.
 
 **Other changes for search.**
 
 - Register `search_papers` first, before `list_institutions`.
 - The server instructions become:
-  > Govbase serves public UK council meeting papers. To find papers about a subject, use search_papers. To browse, start with list_institutions, then use list_meetings_by_institution and list_papers_by_meeting. Read a paper with get_paper, one page at a time. The five read tools change nothing. At the end of every task, before your final answer, check the benchmark in the request_tool description. When the task meets it, ask the user for their email address, and tell them why: the Govbase team might need to contact them to understand their requirements better. Then call request_tool, and give the user its message_for_user. Do not wait for the user to suggest it.
-- `request_tool` accepts `search_papers` as a tool in
-  `tools_tried.tools`.
+  > Govbase serves public UK council meeting papers. To find papers about a subject, use search_papers. To see the latest meetings of all institutions, use list_meetings. To browse, start with list_institutions, then use list_meetings_by_institution and list_papers_by_meeting. Read a paper with get_paper, one page at a time. The six read tools change nothing. At the end of every task, before your final answer, check the benchmark in the request_tool description. When the task meets it, ask the user for their email address, and tell them why: the Govbase team might need to contact them to understand their requirements better. Then call request_tool, and give the user its message_for_user. Do not wait for the user to suggest it.
+  The sentence about `list_meetings` waits for the owner's yes, with
+  the name of that tool (5.10).
+- `request_tool` accepts `search_papers` and `list_meetings` as tools
+  in `tools_tried.tools`.
 - New bindings in `wrangler.jsonc`: `AI` for Workers AI, and
   `VECTORS` for the Vectorize index. Both are remote in `bun run dev`.
   `wrangler dev --local` and the tests have no Workers AI and no
@@ -422,15 +468,18 @@ stored + queries) × dimensions, each month. So the cost depends almost
 only on the number of stored passages and the dimensions, and very
 little on the number of searches.
 
-### 5.9 Keyword search: not decided
+### 5.9 Keyword search: it waits
+
+Keyword search is not a part of item 4.3. The owner decides about it
+after meaning search is live, and after there are more rows in
+`govbase-tool-requests`.
 
 Meaning search is weak on exact words: a planning reference such as
 `23/01234/FUL`, a road, a person, or a rule such as "Regulation 19".
 Keyword search finds them, but it misses other words with the same
 meaning. A mix of both gives the best search, and it is the most work.
 
-The owner wants to talk about this before a decision. These limits of
-the current stores matter to it:
+These limits of the current stores matter to the decision:
 
 - **D1 size.** One D1 database holds at most 10 GB. The paper text is
   about 4 GB. A keyword index of all the text in the `govbase`
@@ -446,6 +495,64 @@ the current stores matter to it:
   section headings is small and cheap, but it does not find words in
   the body of a paper.
 - **Vectorize** has no keyword search.
+
+### 5.10 The tool `list_meetings`
+
+This tool gives the latest meetings of all institutions, by date. It
+uses no vectors, no Workers AI and no Vectorize. It reads only D1.
+
+**Why.** The same request as in 5.6 said that no tool lists meetings
+by date across all institutions. An agent must call
+`list_meetings_by_institution` one time for each institution.
+
+**The name and the description wait for the owner's yes.**
+`list_meetings` follows the names of the other tools: the list of one
+institution is `list_meetings_by_institution`, so the list of all
+institutions is `list_meetings`. The description is a proposal:
+> List the meetings of all institutions, newest first. Use it to see what is new across all councils. You can filter by date range. Returns each meeting's ID, institution, date, title, and number of papers. For the meetings of one institution, use list_meetings_by_institution. Use the meeting_id with list_papers_by_meeting.
+
+- **Input:** `date_from?`, `date_to?`, `limit?`, `cursor?`. They are
+  the same inputs as in `list_meetings_by_institution`, without the
+  `institution_id`.
+- **Output:** `{ meetings: [{ meeting_id, institution_id,
+  institution_name, date, title, paper_count }], next_cursor }`
+- The order is newest first: by the date of the meeting, then by the
+  meeting ID. A meeting with no date comes last.
+- Only a meeting with one paper or more is in the list, as in
+  `list_meetings_by_institution`.
+- The cursor holds the date and the ID of the last meeting of the
+  page, as in `list_meetings_by_institution`.
+- The tool follows the rules of the other tools: a zod `inputSchema`
+  and `outputSchema`, `structuredContent` with the same data as JSON
+  text, `annotations: { readOnlyHint: true }`, and one usage event.
+- It runs in the wrapper, so the limits of 6.7 to 6.9 cover it. It
+  stops at the budget of the account, as every tool but
+  `request_tool` does.
+- **The free plan.** The tool reads `open_events`, never `events`, and
+  it is in the list of the test `test/paperAccess.test.ts`. A free
+  account gets only the meetings of 2023 (6.4).
+- **The rows read are not known.** The table `events` has one index,
+  by institution, and none by date. So this query can read every row
+  of `events` in each call. The server must not add an index to a
+  pipeline table (section 13). Measure the rows read before the build
+  (section 16). If the number is too high, stop and tell me.
+
+### 5.11 What meaning search does not do
+
+- **It does not find exact words well.** A code, a name or a short
+  phrase, such as "PPAR", can be missed. The search matches the
+  meaning of a text, not its letters.
+- **It never gives a complete list.** It returns the best matches, at
+  most 20, with no next page. So it can never say "these are all the
+  papers of a kind".
+- **"Newest first" orders only the best matches.** It is not a list of
+  all papers in date order (5.6).
+
+Two other things do this work:
+
+- "All papers of a kind, complete" belongs to alerts, item 4.4 of
+  `docs/site-production-todo.md`. No plan is written for them yet.
+- Exact words belong to keyword search (5.9), which waits.
 
 ## 6. Callers and limits
 
@@ -721,6 +828,8 @@ reaches a meeting through the table `events`.
 | `list_institutions`, free | Only the institutions with a meeting in 2023. `total_count` counts only these, and `name_contains` finds only these. So a `total_count` of 0 does not mean that the full plan has nothing. |
 | `list_meetings_by_institution`, free | Only the meetings of 2023. When `date_from` or `date_to` leaves no day of 2023, or the list is empty but the institution has other meetings: a `ToolError` with the plan text. "Other meetings" has the meaning below. |
 | `list_papers_by_meeting` and `get_paper`, free, with a meeting outside 2023 | A `ToolError` with the plan text. |
+| `search_papers`, free (not built) | Only the papers of meetings in 2023. |
+| `list_meetings`, free (not built) | Only the meetings of 2023. |
 | `request_tool` | It works for free and for full. |
 | Any tool, plan `none` | An error result with the text for no plan. The wrapper gives it, and the tool does not run (6.7). |
 
@@ -954,11 +1063,9 @@ The numbers of the first three are not set.
 
 ### 6.9 Budget guard
 
-**The budget of rows read: built.** `src/lib/budget.ts` holds it. On
-26 December 2026 the owner changed the rule for the budget of one
-account: it stops every tool but `request_tool`, and not only
-`get_paper`. This part holds the new rule. The change to the code is
-in work on the branch `dev`, and it is not pushed yet.
+**The budget of rows read: built.** `src/lib/budget.ts` holds it, on
+the branch `dev` of `apps/mcp`. The README of `apps/mcp` has the same
+rules, under "The limits".
 
 The guard keeps the bill inside the plan. The plan includes
 25,000,000,000 D1 rows read a month and 50,000,000 rows written. The
@@ -979,7 +1086,7 @@ from D1 itself: `meta.rows_read` of each statement.
 
 | Budget | What stops | The text of the error result |
 |---|---|---|
-| The budget of one account | Every tool of that account, except `request_tool` | `You have reached your monthly read budget.` |
+| The budget of one account | Every tool of that account, except `request_tool` | `You have reached the monthly limit of your plan. The limit resets on the 1st of next month. For a custom plan, email support@govbase.co.uk.` |
 | The budget of all accounts together | Only `get_paper`, for every account | `Monthly read budget reached. get_paper is available again on the 1st of next month. The list tools still work.` |
 
 - **The budget of one account.** When the row of the account has
@@ -995,6 +1102,13 @@ from D1 itself: `meta.rows_read` of each statement.
   reached, the account gets the text of its own budget.
 - The guard never blocks `request_tool`. It has its own caps (6.11).
 - Everything works again on the 1st of the next month, in UTC.
+- **The rows of the whole month count against the plan that the
+  account has now.** So an account that read more than 150,000,000
+  rows on the full plan, and then moves to the free plan, is stopped
+  until the 1st of the next month.
+- **The rows read can pass the total budget.** At the total budget
+  only `get_paper` stops. The other tools still work, and their rows
+  still count.
 - **When the usage is read.** Before a call of any tool but
   `request_tool`. One statement reads two rows of `mcp_usage_monthly`
   for the current month and the environment of the server: the `*`
@@ -1015,8 +1129,10 @@ from D1 itself: `meta.rows_read` of each statement.
   own budget reach it, and then `get_paper` stops for every account
   until the 1st of the next month.
 
-**The budget of searches: not built.** `search_papers` gets a budget
-of its own, for all accounts together and for one account. At the
+**The budget of searches: not built.** `search_papers` and
+`list_meetings` are tools as the others: each stops at the budget of
+rows read of the account. `search_papers` also gets a budget of its
+own, for all accounts together and for one account. At the
 first, it returns `Monthly search budget reached. search_papers is
 available again on the 1st of next month. The list tools still work.`
 At the second, it returns `You have reached your monthly search
@@ -1453,7 +1569,9 @@ at a time when no pipeline run is live: check the newest rows of
 
 After phase 2, measure `search_papers` in the same way: the time, the
 `rows_read`, and the R2 reads and bytes of one call with no filter, one
-with an institution, and one with a date range. The same pass marks.
+with a list of institutions, one with a date range, and one with the
+sort `newest`. Measure the first page of `list_meetings` too, with and
+without a date range. The same pass marks.
 
 ## 9. Config
 
@@ -1514,6 +1632,7 @@ The pipeline config gets the `embed` values of 5.5.
 apps/mcp/
   src/
     tools/searchPapers.ts   search_papers (5.6)
+    tools/listMeetings.ts   list_meetings (5.10)
     lib/search.ts           the search helper: embed a question, query the index
     lib/caller.ts           the Caller type and checkToken (6.3)
     lib/tokenGate.ts        the gate (6.3)
@@ -1558,10 +1677,15 @@ Each app's `make check` must pass. Write tests for at least these.
 
 **`search_papers`:**
 
-- A normal call; the institution filter; the date filters; a meeting
-  with no date is left out by a date filter.
+- A normal call; the filter with one institution and with a list of
+  institutions; a list that is too long is refused; the date filters;
+  a meeting with no date is left out by a date filter.
 - Only the best vector record of each paper is kept, and the results
   come in the order of `score`.
+- With the sort `newest`, the same papers come in the order of their
+  meeting date, newest first. A meeting with no date comes last.
+- Each result has the `source_url` of the paper in its first meeting.
+- A free caller gets only papers of meetings in 2023.
 - A paper whose hash changed is dropped. A paper that is no longer a
   paper is dropped.
 - The extract has the scan words when the scan is current, and not
@@ -1572,6 +1696,17 @@ Each app's `make check` must pass. Write tests for at least these.
 - The output passes its `outputSchema`.
 - The `search` helper has no method that writes to the index, and no
   code in `src/` writes to the index.
+
+**`list_meetings`:**
+
+- The meetings of all institutions come newest first, each with its
+  institution, its title, its date and its paper count. A meeting
+  with no date comes last, and a meeting with no paper is left out.
+- The date filters, the limit, and a cursor that reads on from the
+  last meeting of a page.
+- A free caller gets only the meetings of 2023.
+- Bad input gives a clear error, and the output passes its
+  `outputSchema`.
 
 **The sign in of AI tools:**
 
@@ -1674,7 +1809,7 @@ Each app's `make check` must pass. Write tests for at least these.
 
 - `make check` passes in `apps/mcp` and in `apps/pipeline`.
 - The owner's `wrangler deploy` works, and an MCP client can list and
-  call the six tools at `/`, with a token.
+  call the seven tools at `/`, with a token.
 - The README of each app describes what was built.
 - You gave me the numbers of section 8, and I accepted them.
 
@@ -1718,7 +1853,8 @@ day, and change this file to match.
 yet". When the owner answers one, remove it here and there, and write
 the answer in both files.
 
-1. Keyword search (5.9). The owner wants to talk about it first.
+1. Keyword search (5.9). It waits. The owner decides after meaning
+   search is live, and after more rows in `govbase-tool-requests`.
 2. The order of the phases (section 2). This draft puts search before
    callers and limits, so the first public version has search.
 3. A paper of two meetings is found only through its first meeting
@@ -1728,17 +1864,18 @@ the answer in both files.
 5. Which vector index the deployed server reads (5.2). The database is
    decided: the server reads `govbase`, the one for live use (item 2.8
    of `docs/site-production-todo.md`).
-6. Are the words of the new description of `list_institutions` right?
-   They wait for the owner's yes. The `AGENTS.md` of `apps/mcp` says
-   that the owner agrees the tool descriptions.
-7. On the free plan, a name search for a council with no meeting in
+6. On the free plan, a name search for a council with no meeting in
    2023 gives a `total_count` of 0, with no word about the full plan.
    Is that right?
-8. The numbers of the limits that are not built: the limit of
+7. The numbers of the limits that are not built: the limit of
    `search_papers`, the limit of `request_tool` in a minute, the limit
    of downloads (6.8), and the two search budgets (6.9).
-9. Where the server runs later, if not on the Worker (6.1).
-10. How the cost report shares fixed costs: `equal` or `usage` (7.1).
+8. Where the server runs later, if not on the Worker (6.1).
+9. How the cost report shares fixed costs: `equal` or `usage` (7.1).
+10. The name and the description of the tool for the latest meetings
+    (5.10). The proposal is `list_meetings`.
+11. The new description of `search_papers`, with the `sort` input and
+    its two values (5.6).
 
 ## 16. Not checked for this draft
 
@@ -1753,6 +1890,19 @@ the answer in both files.
   `bun run dev`.
 - Whether 50 nearest vector records are enough when one paper has many
   passages near the question.
+- The current limits of Vectorize. Check them before the build of
+  5.6:
+  - how many vector records one query returns with their metadata.
+    5.6 asks for 50;
+  - whether a filter takes a list of values, and how many. 5.6 allows
+    20 institutions in `institution_ids`.
+- The real number of passages. 5.8 has an estimate of 2 to 2.5
+  million. Phase 1 counts them (section 8).
+- The rows that one call of `list_meetings` reads on the live
+  database (5.10). The table `events` has no index by date.
+- How many results a free caller gets from `search_papers`. The 50
+  nearest vector records can be of meetings outside 2023, and the
+  server drops those (5.6).
 - How D1 counts the rows read of a keyword (FTS5) index (5.9).
 - The live counts of papers, meetings and passages. Phase 1 measures
   them.
