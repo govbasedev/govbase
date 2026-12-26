@@ -390,6 +390,7 @@ is made with the other tables, in the schema list of
 | `hash` | The `documents.hash` that was embedded. |
 | `scan_run_id` | The `scans.ok_run_id` of the scan that was embedded, or an empty text when the scan was not current. |
 | `event_id` | The newest meeting of the paper, as in the metadata. |
+| `event_date` | The date of that meeting, as it was sent to the index. |
 | `model` | The model, the size and the passage size, in the form `@cf/google/embeddinggemma-2:<size>:<passage words>`. |
 | `passage_count` | The number of vector records of the paper. |
 
@@ -401,8 +402,9 @@ and `ocr`, with the same count of tries.
 - it has no row; or
 - its `documents.hash` differs from the row; or
 - its current scan differs from the row; or
-- its newest meeting differs: the ID of the meeting, its date or its
-  institution; or
+- its newest meeting differs: the ID of the meeting or its date.
+  The `list` step never changes the institution of a saved meeting,
+  so the row holds no copy of it; or
 - the `model` of the config differs from the row.
 
 Every passage of a due paper is embedded again. That costs less than

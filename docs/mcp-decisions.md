@@ -122,7 +122,7 @@ Search is not built yet. It is item 4.3 of
 | All papers are in the search. The step `embed` joins the daily run of the pipeline. It calls the model of Cloudflare Workers AI directly. It works on a paper again only when the paper changed. | 26 December 2026 | spec 5.5 |
 | The vector index stores the text of each passage, in the metadata of the vector record. A passage is a short part of a paper. | 26 December 2026 | spec 5.4 |
 | A paper of two meetings is found through its newest meeting. | 26 December 2026 | spec 5.4 |
-| The pipeline gets the new table `embeddings`, with the columns `file_id`, `run_id`, `ok_run_id`, `hash`, `scan_run_id`, `event_id`, `model` and `passage_count`. | 26 December 2026 | spec 5.5 |
+| The pipeline gets the new table `embeddings`, with the columns `file_id`, `run_id`, `ok_run_id`, `hash`, `scan_run_id`, `event_id`, `event_date`, `model` and `passage_count`. `event_date` is a copy of the date that was sent to the index, so that the step sees when a council moves a meeting. There is no copy of the institution, because the pipeline never changes it. | 26 December 2026 | spec 5.5 |
 | The pipeline adds an index by date on its table of meetings: `events_by_date`, on `events`. It serves `list_meetings`. | 26 December 2026 | spec 5.10 |
 | There is one vector index. The test server and the live server both read it. | 26 December 2026 | spec 5.2 |
 | A reranker is not a part of item 4.3. A reranker is a second model that puts the top results in a better order. | 26 December 2026 | spec 5.11 |
