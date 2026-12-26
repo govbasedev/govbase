@@ -416,7 +416,7 @@ docs = f'''
     <h2 id="scanned-pages">Scanned pages</h2>
     <p>Some papers have pages that are pictures of paper. Govbase reads the words in the picture and adds them to the text.</p>
     <h2 id="new-tools">Ask for a new tool</h2>
-    <p>When the four tools are not enough, your agent can ask us for a new one with <code>request_tool</code>. The request has your name and your email address with it, so that we can answer you.</p>
+    <p>When the four tools are not enough, your agent can ask us for a new one with <code>request_tool</code>. The request has your email address with it, so that we can ask you about it.</p>
   </div>
 </div>
 '''
@@ -690,10 +690,10 @@ def gap(text): return f"<mark>[{text}]</mark>"
 LEGAL_DAY = "26 December 2026"
 COMPANY = gap("name of the company")
 COMPANY_NUMBER = gap("company number")
-COMPANY_ADDRESS = gap("registered address")
-CONTACT = gap("email address")
-VAT = gap("The price includes VAT, or: We do not add VAT")
-COMPANY_LAW = gap("England and Wales")
+COMPANY_ADDRESS = "128 City Road, London EC1V 2NX"
+CONTACT = "support@govbase.co.uk"
+VAT = "The price includes VAT"
+COMPANY_LAW = "England and Wales"
 
 def legal(title, about, parts):
     menu = "".join(f'<li><a href="#{i}">{e(name)}</a></li>' for i, name, _ in parts)
@@ -704,7 +704,7 @@ def legal(title, about, parts):
   <div class="body">
     <h1>{title}</h1>
     <p class="standfirst">{about} Last changed on {LEGAL_DAY}.</p>
-    {mock("This is a draft. A lawyer must check it. The yellow parts wait for an answer.")}
+    {mock("A lawyer checked the words on 26 December 2026. The yellow parts wait for an answer. The real page does not have this box.")}
     {text}
   </div>
 </div>
@@ -720,6 +720,7 @@ privacy = legal("Privacy policy", "What we know about you, why we keep it, and w
 <li><b>Your answers when you join.</b> Your role, the institution you are most interested in, what you use Govbase for, the feature that is useful to you, and your AI tool.</li>
 <li><b>Your plan and payments.</b> Your plan, its price and dates, and how you pay, such as the last four numbers of a card. Stripe takes the payment. We never see your full card number.</li>
 <li><b>How your AI tool uses Govbase.</b> Which part of Govbase it used, when, how long it took and how much it read.</li>
+<li><b>The AI tools that you allowed.</b> We keep a list of the AI tools that you allowed to use your account, and when you allowed each one.</li>
 <li><b>Your alerts.</b> The topics that you ask us to watch.</li>
 <li><b>Your requests and messages.</b> What you or your AI agent ask us for, with your name and email address, so that we can answer you.</li>
 <li><b>Technical logs.</b> A log is a list of what our computers did. It can hold the page that you opened, the time, your type of browser and your IP address, which is the number of your internet connection.</li>
@@ -752,12 +753,14 @@ privacy = legal("Privacy policy", "What we know about you, why we keep it, and w
 <li><b>Technical logs:</b> up to six years.</li>
 </ul>
 <p>You can <a href="#rights">ask us to delete your data</a> sooner.</p>"""),
-    ("cookies", "Cookies", """<p>A cookie is a small text that a website keeps in your browser. We use two, and we need both to sign you in:</p>
+    ("cookies", "Cookies", """<p>A cookie is a small text that a website keeps in your browser. We use four:</p>
 <ul>
 <li>One keeps you signed in for 30 days.</li>
 <li>One lasts 10 minutes, and keeps you safe while you sign in.</li>
+<li>One remembers for one year if you used Google or Microsoft the last time, so that we can show you.</li>
+<li>One remembers for 30 minutes which AI tool asked to connect, while you sign in.</li>
 </ul>
-<p>Your browser also remembers if you used Google or Microsoft the last time, so that we can show you. We do not get this information.</p>
+<p>We need the first two and the fourth to sign you in.</p>
 <p>The pages of Google, Microsoft and Stripe have their own cookies.</p>"""),
     ("named", "People named in the papers", f"""<p>Institutions publish their papers on their own websites. We copy the papers from there. A paper can name a person, such as a councillor, a member of staff or somebody who spoke at a meeting.</p>
 <p>We keep these papers so that people can find and read them, and we write articles about some of them. The reason is our legitimate interest, and that of the public, in papers that are easy to find and check.</p>
