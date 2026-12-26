@@ -1,6 +1,6 @@
 # Govbase MCP server: the next changes
 
-Draft 4, 13 December 2026.
+Draft 5, 26 December 2026.
 
 This file says what to build next in the Govbase MCP server,
 `apps/mcp`, and the pipeline work that it needs. It holds only work
@@ -49,6 +49,24 @@ Words used in this file:
   the question, also when they use other words.
 - **Keyword search**: a search that finds the exact words of the
   question.
+- **Site**: the Govbase app in `apps/site`. It holds the accounts, the
+  sign in of a person, the plans and the page `/allow/`.
+- **Account**: one person who joined Govbase on the site.
+- **Plan**: what an account may read. `full` is every paper. `free` is
+  only the papers of meetings in 2023. `none` means that the person
+  did not finish joining.
+- **OAuth**: a standard way for an app to ask a person for access to
+  their account in another app. The app never sees a password.
+- **Token**: a long random text. A program sends it to prove what it
+  may do.
+- **Access token**: the token that an AI tool sends with each MCP
+  request. It lives for 1 hour.
+- **Authorization server**: the program that asks the person, and
+  then gives the tokens. For Govbase it is the site.
+- **Resource server**: the program that holds the data, and checks
+  the token of each request. For Govbase it is the MCP server.
+- **Check key**: a secret that the MCP server sends to the site, to
+  prove that the question comes from the MCP server.
 
 ---
 
@@ -66,7 +84,10 @@ Words used in this file:
   requests are saved in a local KV store for now.
 - One usage event for each tool call. A deployed server sends it to
   Workers Analytics Engine. A local server sends it to Grafana Cloud
-  Logs. Each event has `none` as its caller for now.
+  Logs. Each event has the account ID and the plan of its caller.
+- The sign in of AI tools (6.1 to 6.4) is built, on the branch `dev`
+  of `apps/mcp`. Each caller is an account, and a free account gets
+  only the papers of meetings in 2023.
 
 ## 2. The order of work
 
@@ -77,13 +98,17 @@ Do not start the next phase until I say so.
    database.
 2. **Search** (section 5): the pipeline step `embed`, the Vectorize
    index, and the tool `search_papers`.
-3. **Callers and limits** (section 6): caller ID, auth, API keys, rate
-   limits, the budget guard, the monthly usage table, the download
-   route, and the D1 store of `request_tool`.
+3. **Limits** (6.5 to 6.12): rate limits, the budget guard, the
+   monthly usage table, the download route, and the D1 store of
+   `request_tool`.
 4. **Deploy** (section 7): the cost report, the deploy steps and the
    README.
 
 The server is not public until phase 4 is done.
+
+The sign in of AI tools (6.1 to 6.4 and 6.13 to 6.16) is a piece of
+work of its own. It is not one of the four phases. The owner agreed to
+its design on 26 December 2026. Its order of work is in 6.15.
 
 ## 3. Hard limits
 
@@ -317,6 +342,8 @@ new and the changed papers.
 - The tool reaches Workers AI and Vectorize only through a `search`
   helper that the wrapper gives. The helper can make an embedding and
   query the index. It has no method that writes to the index.
+- The tool reads `open_events`, never `events`, and it is in the list
+  of the test `test/paperAccess.test.ts` (6.4).
 
 **Other changes for search.**
 
@@ -391,53 +418,302 @@ the current stores matter to it:
 
 ## 6. Callers and limits
 
-### 6.1 One function decides who the caller is
+### 6.1 The sign in of AI tools
 
-Write one function: `resolveCaller(request, env): Promise<Caller>`.
+A person adds the address of the MCP server to their AI tool. The
+tool then asks the person for access with OAuth. The person presses
+"Allow" on the page `/allow/` of the site. After that the tool has an
+access token, and it sends the token with each MCP request.
 
-```ts
-type Caller = { id: string; type: 'key' | 'anonymous' };
+- **The site is the authorization server.** It has the accounts, the
+  sign in, the plans and the page `/allow/`. It gives the tokens, and
+  it keeps them in its own store. Its part of the design is in
+  `docs/site-redesign-references.md`, under "How the sign in of an AI
+  tool is built".
+- **The MCP server is a resource server.** It only checks the token of
+  each request. It gives no token, shows no page and keeps no state of
+  the sign in.
+- **Each caller is an account.** A request with no valid token is
+  refused. There is no caller without a name, and no API key.
+- The MCP server is built on the Worker now. Where the server runs
+  later is not decided, and the sign in does not depend on it.
+- The MCP protocol is at the path `/`. The path `/mcp` is gone, with
+  no redirect.
+
+**The paths of the server**
+
+| Path | Method | Answer |
+|---|---|---|
+| `/.well-known/oauth-protected-resource` | GET | The JSON file below. |
+| `/` | POST | MCP. With no valid token: 401, and the header below. When the server cannot check the token: 503. |
+| `/` | GET, and every other method | 405 with `Allow: POST`, and the text below. |
+| any other | | 404. |
+
+**The text of the 405 answer.** It is the constant `HOME_TEXT` in
+`src/index.ts`:
+
+```
+Govbase MCP server
+
+This server gives AI agents read-only access to public UK council meeting papers.
+Connect an MCP client to this address with the Streamable HTTP transport.
 ```
 
-All other code (tools, rate limits, usage) uses the `Caller`. Nothing
-else reads the request headers for identity. Then the auth method can
-change later without changes to the tools.
+**The file `/.well-known/oauth-protected-resource`.** The MCP
+standard asks for this file. It tells an AI tool where to ask for
+access. Build it with `buildOAuthProtectedResourceMetadata` of the
+SDK.
 
-Check the SDK v2 docs for the correct way to pass request data to tool
-handlers. If there is none, build the server in a closure for each
-request: `createMcpHandler(() => buildServer({ env, ctx, caller }))`.
+```json
+{
+  "resource": "<MCP_ADDRESS>",
+  "authorization_servers": ["<SITE_ADDRESS>"],
+  "scopes_supported": ["papers"],
+  "bearer_methods_supported": ["header"],
+  "resource_name": "Govbase"
+}
+```
 
-The usage event then gets the real caller ID and caller type, and its
-status gets two more values: `rate_limited` and `budget_blocked`. Keep
-the field order of the event.
+`papers` is the one scope. A scope is a name for what a token may do.
 
-### 6.2 Auth modes
+**The 401 answer.** A POST to `/` with no token, or with a token that
+the site does not accept, gets status 401 and this header:
 
-The config value `AUTH_MODE` sets the mode. The final choice is not
-made, so build all three.
+```
+WWW-Authenticate: Bearer resource_metadata="<MCP_ADDRESS>/.well-known/oauth-protected-resource", scope="papers"
+```
 
-| `AUTH_MODE` | Behaviour |
+**The 503 answer.** When the server cannot check the token, it
+answers with status 503 and this body. This is so when the site cannot
+be reached, and in the other cases of "cannot check" in 6.2. It is
+also so when `TOOL_CHECK_KEY` is not set.
+
+```json
+{
+  "error": "temporarily_unavailable",
+  "error_description": "Govbase cannot check your sign in at the moment. Try again in a minute."
+}
+```
+
+**The SDK.** `@modelcontextprotocol/server` 2.4.0 has the parts for
+this: `requireBearerAuth`, `verifyBearerToken`,
+`bearerAuthChallengeResponse`, `buildOAuthProtectedResourceMetadata`,
+`getOAuthProtectedResourceMetadataUrl`, and
+`createMcpHandler(...).fetch(request, { authInfo })`. They are plain
+web code, not Worker code.
+
+### 6.2 The check call
+
+The MCP server asks the site about the token of each MCP request.
+This call is the only thing that `apps/site` and `apps/mcp` share. The
+MCP app never reads a table of the site. This part reads the same in
+`docs/mcp-server-spec.md` and in `docs/site-redesign-references.md`.
+A change to it is one change in both files and in both apps.
+
+Three names are used here:
+
+- `SITE_ADDRESS`: the address of the site, with no last slash. Live:
+  `https://govbase.co.uk`. Test: `https://dev.govbase.co.uk`.
+- `MCP_ADDRESS`: the address of the MCP server, with no last slash.
+  Live: `https://mcp.govbase.co.uk`. Test:
+  `https://mcp-dev.govbase.co.uk`.
+- `TOOL_CHECK_KEY`: the check key. It is a secret in both apps. It is
+  in no file. The test side and the live side have different keys.
+
+**The request**
+
+```
+POST <SITE_ADDRESS>/oauth/check
+Authorization: Bearer <TOOL_CHECK_KEY>
+Content-Type: application/json
+
+{"token": "<the access token of the tool>", "resource": "<MCP_ADDRESS>"}
+```
+
+**The answers**
+
+| Case | Status | Body |
+| --- | --- | --- |
+| The key is missing or wrong | 401 | `{"error":"invalid_key"}` |
+| The body does not have this shape | 400 | `{"error":"invalid_request"}` |
+| The token is unknown, it ended, it is for another resource, or its account is gone | 200 | `{"active": false}` |
+| The token is valid | 200 | `{"active": true, "account_id": "<text>", "plan": "full" \| "free" \| "none", "client_id": "<text>", "scope": "papers", "ends_at_unix_s": <whole number>}` |
+
+- `account_id` is the `id` of the row in `accounts` on the site. It is
+  a random ID, not an email address.
+- `client_id` is the ID of the AI tool.
+- `ends_at_unix_s` is the time when the access token ends, in seconds
+  since 1970.
+
+**The plan.** Only the site decides the plan. It reads the plan from
+its own store at each check. It does not ask Stripe at a check.
+Nothing about the plan is in the token.
+
+- `full`: the account has a row in `plans` with the `status`
+  `active`, `trialing` or `past_due`. `past_due` means that a payment
+  failed and Stripe still tries.
+- `free`: the account is not full, and `free_ordered_at_unix_ms` is
+  set or the account has any row in `plans`. So an ended plan, an
+  `unpaid` plan and a `paused` plan are free.
+- `none`: the account has no order at all.
+
+**What the site does**
+
+- It compares the key in constant time: it hashes both keys, then
+  compares the hashes.
+- Each grant holds the `resource` that it was made for. The site
+  compares it with the `resource` of the request. When they differ,
+  the answer is `{"active": false}`.
+- A changed plan, a removed grant and a deleted account act at the
+  next check, with no delay.
+
+**What the MCP server does**
+
+- It sends its own `MCP_ADDRESS` as `resource`. It never sends an
+  address from the request of the tool.
+- It makes one check for each MCP request. It keeps no answer for a
+  later request.
+- When the answer is `{"active": false}`, it answers the tool with
+  401.
+- It waits at most 3 seconds. A site that cannot be reached, a
+  timeout, any status other than 200, or a body with another shape
+  means "cannot check". Then it answers the tool with 503. It never
+  falls back to free or to full.
+- It sends the token to no other place, and it logs the token
+  nowhere.
+
+**Two more fixed values.** The file
+`/.well-known/oauth-protected-resource` of the MCP server names
+`authorization_servers: [SITE_ADDRESS]`. The file
+`/.well-known/oauth-authorization-server` of the site has an `issuer`
+with that same text, with no last slash.
+
+**The shape in the code.** Each app holds the answer as a zod schema.
+Each app tests its schema with these four example bodies. The values
+in the last one are examples.
+
+```
+{"error":"invalid_key"}
+{"error":"invalid_request"}
+{"active":false}
+{"active":true,"account_id":"5f0c2b7e-8a41-4d1c-9b6e-2f3a7c1d9e04","plan":"free","client_id":"https://tool.example/client.json","scope":"papers","ends_at_unix_s":1798246800}
+```
+
+### 6.3 The caller
+
+```ts
+type Caller = { accountId: string; plan: 'full' | 'free' | 'none' };
+```
+
+All other code (tools, limits, usage) uses the `Caller`. Nothing else
+reads the request headers for identity.
+
+- **`src/lib/caller.ts`** holds the `Caller` type and `checkToken`.
+  `checkToken` is an `OAuthTokenVerifier` of the SDK. It makes the
+  check call (6.2). For a valid token it returns an `AuthInfo` with
+  `expiresAt`, `resource`, `scopes` and `clientId`, and with the
+  caller in `extra`.
+- **The gate** is the code that refuses a request with no valid token.
+  Its file is `src/lib/tokenGate.ts`, with the function
+  `admitRequest`. It uses
+  `requireBearerAuth({ verifier, expectedResource: new URL(MCP_ADDRESS), requiredScopes: ['papers'], resourceMetadataUrl })`.
+  When `checkToken` cannot check the token, the SDK makes a 500
+  answer. The gate turns it into the 503 answer of 6.1.
+- **`src/lib/resourceMetadata.ts`** builds the file
+  `/.well-known/oauth-protected-resource`.
+- **`src/index.ts`** runs the gate, then builds the server for the
+  request:
+  `createMcpHandler((ctx) => buildServer({ env, waitUntil, caller })).fetch(request, { authInfo })`.
+  The function that builds the server gets `ctx.authInfo`.
+- **`src/lib/tracked.ts`:** `UsageScope` gets `caller`.
+  `runTrackedTool` passes it to
+  `createToolContext(env, toolName, caller)`.
+- **The usage event** gets `callerId = accountId` and
+  `callerType = plan`, in the place of `NO_CALLER_ID` and
+  `NO_CALLER_TYPE`. The event keeps its nine fields and their order,
+  so the dashboards need no change.
+- **`request_tool`** saves the `accountId` as the caller ID of a
+  request, in the place of `NO_CALLER_ID`.
+- Keep `run(input, context)` and `ToolContext` free of MCP types and
+  of the request. The caller is the plain value
+  `{ accountId, plan }`.
+
+### 6.4 The free plan: only the papers of 2023
+
+A free account gets only the papers of meetings in 2023. The date of
+the meeting decides. A meeting with no date has `event_date = ''`, so
+it is not free. The year is fixed. It never moves.
+
+**The limit is in the `db` helper, not in each tool.** Every tool
+reaches a meeting through the table `events`.
+
+1. `createReadDb(env.DB, caller)` in `src/lib/db.ts` puts one line
+   before each statement:
+   - for a free caller:
+     `WITH open_events AS NOT MATERIALIZED (SELECT * FROM events WHERE event_date >= '2023-01-01' AND event_date < '2024-01-01') `
+   - for a full caller:
+     `WITH open_events AS NOT MATERIALIZED (SELECT * FROM events) `
+
+   The two dates are two constants at the top of the file.
+
+   The helper runs one statement only, and it must start with
+   `SELECT`. So the helper refuses a statement that starts with
+   `WITH`: a SQL text cannot have a `WITH` line of its own.
+2. Every SQL text in `src/` reads `open_events`, never `events`:
+   `MEETINGS_SQL`, `INSTITUTIONS_SQL`, `PAPER_MEETING_SQL` in
+   `paperMeeting.ts`, and `MEETING_EXISTS_SQL` in `knownIds.ts`.
+   `PAPERS_SQL` gets a join to `open_events`.
+3. One helper may read the real `events`: `src/lib/planAccess.ts`,
+   with `assertMeetingIsOpen(context, meetingId)`. When a free
+   caller asks for a meeting that exists but is not open, it throws a
+   `ToolError` with the plan text. It returns no data of that
+   meeting. The same file holds the two checks of
+   `list_meetings_by_institution`, `assertDatesAreOpen` and
+   `assertNoMeetingIsHidden`, and the check for the plan `none`,
+   `assertHasPlan`.
+4. A new test, `test/paperAccess.test.ts`, in the style of
+   `readOnly.test.ts`, fails when:
+   - a file in `src/` has `FROM events` or `JOIN events`, outside
+     `db.ts` and the helper of step 3;
+   - a tool of `TOOLS`, run as a free caller on fixtures with meetings
+     of 2023, of 2025 and with no date, gives an ID, a date or a text
+     of a meeting outside 2023;
+   - a tool of `TOOLS` is not in the list of the test. So nobody can
+     add a tool, such as `search_papers`, without this test.
+
+**What each call gives back**
+
+| Call | Answer |
 |---|---|
-| `optional` (default) | A valid API key gives a `key` caller with higher limits. No key gives an `anonymous` caller with lower limits. |
-| `required` | No valid key gives HTTP 401. |
-| `off` | All callers are anonymous. Keys are ignored. |
+| `list_institutions`, free | Only the institutions with a meeting in 2023. |
+| `list_meetings_by_institution`, free | Only the meetings of 2023. When `date_from` or `date_to` leaves no day of 2023, or the list is empty but the institution has other meetings: a `ToolError` with the plan text. "Other meetings" has the meaning below. |
+| `list_papers_by_meeting` and `get_paper`, free, with a meeting outside 2023 | A `ToolError` with the plan text. |
+| `request_tool` | It works for free and for full. |
+| Any tool, plan `none` | A `ToolError` with the text for no plan. |
 
-### 6.3 API keys
+**"Other meetings".** These are only the meetings that the same call
+would list for a full account. Such a meeting is outside 2023, it is
+of the same institution, it is inside `date_from` and `date_to`, it
+comes after the place of the cursor, and it has one paper or more.
+When there is no such meeting, the free caller gets the empty list. So
+the plan text never points at papers that do not exist. When both
+dates are given and both are in 2023, there is no such meeting, and
+the server does not look for one.
 
-- The client sends `Authorization: Bearer gbm_<32 random characters>`.
-- Store only the SHA-256 hash of the key, in `mcp_api_keys`. Never
-  store or log the key.
-- An invalid or revoked key always gives HTTP 401, in every mode. Do
-  not fall back to anonymous.
-- Scripts: `bun run key:create -- --label "name"` prints the key one
-  time. `bun run key:revoke -- --caller k_7f3a` revokes it.
+**The plan text (use this text).** It is a constant in
+`planAccess.ts`:
 
-### 6.4 Anonymous callers
+> This is outside the free plan of Govbase, which has only the papers of meetings in 2023. The full plan has every paper. Tell the user, and give them this address: `<SITE_ADDRESS>/plan/`
 
-- The caller ID is `anon_` plus the first 16 hex characters of
-  `SHA-256(IP address + IP_HASH_SALT)`.
-- Read the IP address from the `CF-Connecting-IP` header.
-- Never store or log the raw IP address.
+**The text for no plan:**
+
+> This Govbase account has no plan yet. Finish joining at `<SITE_ADDRESS>/plan/`.
+
+**The server instructions.** For a free caller, `buildServer` adds
+one sentence to `SERVER_INSTRUCTIONS`, so that an agent does not say
+"nothing in 2025" after a list that was cut:
+
+> This account has the free plan: it has only the papers of meetings in 2023.
 
 ### 6.5 The server's own tables
 
@@ -446,14 +722,6 @@ migrations apply`. The pipeline never touches a table with the `mcp_`
 prefix.
 
 ```sql
-CREATE TABLE mcp_api_keys (
-  key_hash   TEXT PRIMARY KEY,               -- SHA-256 of the key, hex
-  caller_id  TEXT NOT NULL UNIQUE,           -- for example k_7f3a
-  label      TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  revoked_at TEXT
-);
-
 CREATE TABLE mcp_usage_monthly (
   month               TEXT NOT NULL,         -- for example 2026-11
   caller_id           TEXT NOT NULL,         -- '*' is the total for all callers
@@ -468,7 +736,7 @@ CREATE TABLE mcp_usage_monthly (
 CREATE TABLE mcp_tool_requests (
   id               TEXT PRIMARY KEY,         -- crypto.randomUUID()
   created_at       TEXT NOT NULL,            -- ISO time, UTC
-  caller_id        TEXT NOT NULL,            -- from resolveCaller (6.1)
+  caller_id        TEXT NOT NULL,            -- the accountId of the caller (6.3)
   status           TEXT NOT NULL DEFAULT 'new', -- new, accepted, declined, built
   contact_email    TEXT NOT NULL,            -- personal data (6.12)
   tool_name        TEXT NOT NULL,            -- proposed_tool.name
@@ -498,7 +766,10 @@ CREATE INDEX mcp_tool_requests_by_name
 - Record one usage event for the caller in `c`: tool name
   `file_download`, objects served = the number of R2 reads, object
   bytes = the bytes read.
-- Apply the download rate limit (6.8), keyed by the IP hash.
+- Apply the download rate limit (6.8), keyed by the IP hash. The IP
+  hash is the first 16 hex characters of
+  `SHA-256(IP address + IP_HASH_SALT)`. Read the IP address from the
+  `CF-Connecting-IP` header. Never store or log the raw IP address.
 - Never give out direct R2 links. The bucket must stay private. It
   also holds the raw council files and images, which the server never
   serves.
@@ -518,6 +789,9 @@ runs, and one step after it:
 `lib/budget.ts` is the second place that writes, after
 `lib/toolRequests.ts`, and it writes only to `mcp_` tables. The
 read-only test allows these two files and no other.
+
+The status of the usage event gets two more values: `rate_limited`
+and `budget_blocked`. Keep the field order of the event.
 
 ### 6.8 Rate limits
 
@@ -578,12 +852,11 @@ Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
 ### 6.11 `request_tool` moves to D1
 
 - Save the requests in `mcp_tool_requests`, not in the KV namespace
-  `TOOL_REQUESTS`. Remove the KV binding. It has no ID, so a deploy
-  with it would make a new KV namespace.
+  `TOOL_REQUESTS`. Remove the KV binding.
 - Look for a recent request of the same caller, email and tool name,
   and save the new request, in one statement. Then two calls at the
   same moment cannot both save the same request.
-- Each request gets the caller ID of `resolveCaller`.
+- Each request gets the `accountId` of the caller (6.3).
 - Two daily caps take the place of `TOOL_REQUEST_DAILY_CAP`:
   `TOOL_REQUEST_DAILY_CAP_ANON` (5) for an anonymous caller and
   `TOOL_REQUEST_DAILY_CAP_KEY` (20) for a key caller.
@@ -597,13 +870,138 @@ Use `INSERT ... ON CONFLICT DO UPDATE`. A call of `search_papers` adds
 
 - Do not log or store the input of a read tool. This includes the
   words of `search_papers`.
-- Do not log or store raw IP addresses, request headers or API keys.
+- Do not log or store raw IP addresses or request headers. Never log
+  or store a token, the check key, or the body of the check call
+  (6.2).
+- The server stores no data of an account. It sees the `account_id`,
+  a random ID, with each request. That ID goes into the usage event
+  and into a saved tool request. When the site deletes the account,
+  the ID points to nobody.
+- The work on personal data (item 4.7 of
+  `docs/site-production-todo.md`) must also delete the saved tool
+  requests of the `account_id` of a deleted account.
 - `request_tool` stores only the fields of a request and the caller
   ID. Do not log the text of a request.
 - `contact_email` is personal data. Keep it out of logs, usage events
   and the `content` JSON. Before the server is public, the owner adds
   a privacy notice that says why Govbase keeps the address, and for how
   long.
+
+### 6.13 The test server and the live server
+
+| | Test | Live |
+|---|---|---|
+| Worker | `govbase-mcp-dev`, the `env.dev` of `wrangler.jsonc` | `govbase-mcp` |
+| `MCP_ADDRESS` | `https://mcp-dev.govbase.co.uk` | `https://mcp.govbase.co.uk` |
+| `SITE_ADDRESS` | `https://dev.govbase.co.uk` | `https://govbase.co.uk` |
+| `TOOL_CHECK_KEY` | The test key | The live key |
+| Usage events | The dataset `mcp_usage_dev` of Workers Analytics Engine | The dataset `mcp_usage` |
+| Accounts | The test accounts of the test site | The live accounts |
+| Papers | The live database `govbase` and its bucket, read-only | The same |
+
+- Each Worker gets its host from a `custom_domain` route in
+  `wrangler.jsonc`. The route makes the DNS record.
+- The test server calls only the test site. The live server calls
+  only the live site. A test token exists only in the account
+  database of the test site, so the live site does not know it.
+- The papers are public, so the test server reads the live papers.
+  The accounts stay test accounts.
+- The dataset of the usage events is set in
+  `analytics_engine_datasets` of `wrangler.jsonc`, with the binding
+  `USAGE`: at the top of the file for the live server, and in
+  `env.dev` for the test server. So the usage of the test server never
+  mixes with the usage of the live server.
+- `request_tool` saves in the KV namespace `TOOL_REQUESTS` for now.
+  KV is the key-value store of Cloudflare. The binding has no ID in
+  `wrangler.jsonc` yet. With no ID, `wrangler deploy` makes a new
+  namespace by itself. So the owner makes the namespace of each side
+  and puts its ID in `wrangler.jsonc` before the first deploy (6.14).
+- Run `bun run types` after each change to `wrangler.jsonc`.
+- The app gets no deploy workflow. The owner deploys by hand.
+- **On the local computer** there is no site. The tests, `bun run dev`
+  and `bun run dev:local` use a small fake check server, started like
+  `test/node/usageLogServer.ts`. The script starts it.
+  `scripts/tryLocal.ts` and `test/mcpClient.ts` send a token.
+
+### 6.14 The steps of the owner for the sign in
+
+Do the test side first, then the same on the live side. The full list
+is in `docs/site-redesign-references.md`, under "The steps of the
+owner". These are the steps for this app. The README of `apps/mcp`
+has the same steps, under "Before the first deploy".
+
+1. **The KV namespace of `request_tool`.** Make it:
+
+   ```
+   cd ~/govbase/apps/mcp && bunx wrangler kv namespace create govbase-tool-requests --env dev
+   ```
+
+   Put the ID that the command prints in `wrangler.jsonc`, as `"id"`
+   next to `"binding": "TOOL_REQUESTS"`, in `env.dev`. Then run
+   `bun run types`. Live: the same command without `--env dev`, and
+   the ID goes at the top of the file. With an ID at the top, the
+   store on the local computer gets a new folder, so
+   `bun run requests:list` no longer shows the requests that were
+   saved before. Read them first.
+2. **The check key.** Make one random value for each side with
+   `openssl rand -base64 32`. Put the same value in both apps:
+
+   ```
+   cd ~/govbase/apps/site && bunx wrangler secret put TOOL_CHECK_KEY --env dev
+   cd ~/govbase/apps/mcp  && bunx wrangler secret put TOOL_CHECK_KEY --env dev
+   ```
+
+   Live: the same two commands without `--env dev`, with another
+   value.
+3. **The IP rule of the test site.** Only the owner's IP address can
+   open the test site. Add an exception for the paths
+   `/.well-known/oauth-authorization-server` and `/oauth/*`, so that
+   the MCP server and the AI tools can reach them. Without it, the
+   check call can get 403, and then every MCP call gets 503. Never
+   write the IP address in a file.
+4. **The names.** Check in Cloudflare that nothing else uses the names
+   `mcp-dev.govbase.co.uk` and `mcp.govbase.co.uk`.
+5. **Deploy the Worker.** Agents never run `wrangler deploy`. Test:
+   `bunx wrangler deploy --env dev`. Live: `bunx wrangler deploy`. The
+   custom domain in `wrangler.jsonc` makes the DNS record.
+
+### 6.15 The order of the sign in work
+
+The site is built first, in its steps S1 to S3, because the MCP
+server needs a real `/oauth/check` to prove anything outside the
+tests. Then this app, on the branch `dev`:
+
+| Step | What the coder builds | Proved by |
+|---|---|---|
+| M1 | In one change: `caller.ts`, the gate, MCP at `/`, the metadata path, 405 on GET, `planAccess.ts`, `open_events` in `db.ts` and in every SQL text, `paperAccess.test.ts`, the caller in the usage event and in `request_tool`, `SITE_ADDRESS` and `MCP_ADDRESS` in `vars`, `env.dev` in `wrangler.jsonc`, then `bun run types`. The fake check server. `scripts/tryLocal.ts` and `test/mcpClient.ts` send a token. | `make check`, with the tests of section 11 |
+| M2 | `AGENTS.md` and `README.md` of the app. The rules "the only outgoing request is the log post" and "`POST /mcp`" change. | `make check` |
+
+M1 stops two things: the path `/mcp`, and every call with no token.
+The owner said yes to this on 26 December 2026. The server was never
+deployed, so the only users of both are the local scripts
+`bun run dev:local` and `bun run try:local`.
+
+**What the tests cannot prove.** These need the real deploy:
+
+- that the MCP Worker reaches `/oauth/check` of the test site, through
+  the exception to the IP rule;
+- the two custom domains;
+- what each of the seven AI tools sends. The owner tests this with the
+  real tools (item 7.4 of `docs/site-production-todo.md`).
+
+### 6.16 Not in the sign in work
+
+- The limits of 6.5 to 6.12 (item 4.5 of
+  `docs/site-production-todo.md`). The sign in gives them what they
+  need: a real `callerId` and `callerType` in every usage event.
+- The work on personal data (item 4.7): a way to delete the data of a
+  person, and the email address in the answer of `request_tool`.
+- A stream that stays open, for alerts (item 4.4). The rule for it is
+  agreed, and the check answer already has what it needs,
+  `ends_at_unix_s` and `plan`: the server closes a stream at
+  `ends_at_unix_s`. While a stream is open, the server makes the check
+  call again every 5 minutes, and closes the stream when the answer
+  is `{"active": false}` or the `plan` changed.
 
 ## 7. Deploy
 
@@ -640,9 +1038,9 @@ The README gets the deploy steps. The owner runs each command:
 3. Put in the secrets: `LINK_SIGNING_SECRET` and `IP_HASH_SALT`.
 4. Deploy with `wrangler deploy`.
 
-The README also explains how to create a key, how to change the
-limits and the budgets, how to run the cost report, how to change the
-model (5.7), and the known limits: no keyword search and no OAuth yet.
+The README also explains how to change the limits and the budgets,
+how to run the cost report, how to change the model (5.7), and the
+known limit: no keyword search.
 
 ## 8. Measurements
 
@@ -687,7 +1085,9 @@ with `wrangler secret put`:
 | `EMBED_MODEL` | `@cf/google/embeddinggemma-2` | no |
 | `EMBED_DIMENSIONS` | `256` | no |
 | `SEARCH_EXTRACT_WORDS` | `60` | no |
-| `AUTH_MODE` | `optional` | no |
+| `SITE_ADDRESS` | live `https://govbase.co.uk`, test `https://dev.govbase.co.uk` | no |
+| `MCP_ADDRESS` | live `https://mcp.govbase.co.uk`, test `https://mcp-dev.govbase.co.uk` | no |
+| `TOOL_CHECK_KEY` | none | yes |
 | `MONTHLY_ROWS_READ_BUDGET` | `15000000000` | no |
 | `CALLER_MONTHLY_ROWS_BUDGET` | `1500000000` | no |
 | `MONTHLY_SEARCH_BUDGET` | `1000000` | no |
@@ -701,6 +1101,10 @@ with `wrangler secret put`:
 
 `TOOL_REQUEST_DAILY_CAP` goes when the two caps of 6.11 come in.
 
+`SITE_ADDRESS`, `MCP_ADDRESS` and `TOOL_CHECK_KEY` are for the sign
+in (6.13). Each has one value in `env.dev` and one for the live
+Worker.
+
 The new bindings are `AI`, `VECTORS` (5.6) and the rate limits (6.8).
 The pipeline config gets the `embed` values of 5.5.
 
@@ -711,12 +1115,17 @@ apps/mcp/
   src/
     tools/searchPapers.ts   search_papers (5.6)
     lib/search.ts           the search helper: embed a question, query the index
-    lib/caller.ts           resolveCaller, API key check, IP hash
+    lib/caller.ts           the Caller type and checkToken (6.3)
+    lib/tokenGate.ts        the gate (6.3)
+    lib/resourceMetadata.ts the file of 6.1
+    lib/planAccess.ts       the plan texts and assertMeetingIsOpen (6.4)
     lib/links.ts            sign and check download links
     lib/budget.ts           budget guard and mcp_usage_monthly updates
     documents.ts            the /documents/ route
-  scripts/                  key:create, key:revoke, cost:report
+  scripts/                  cost:report
   migrations/               D1 SQL migrations for the mcp_ tables
+  test/paperAccess.test.ts  the guard test of the free plan (6.4)
+  test/                     the fake check server (6.13)
 ```
 
 The `embed` step follows the layout of the other pipeline steps.
@@ -759,9 +1168,27 @@ Each app's `make check` must pass. Write tests for at least these.
 - The `search` helper has no method that writes to the index, and no
   code in `src/` writes to the index.
 
-**Callers and limits:**
+**The sign in of AI tools:**
 
-- The three auth modes. A revoked key gives 401.
+- A POST to `/` with no token gives 401 with the header of 6.1.
+- A token for another resource gives 401.
+- When the site cannot be reached, is slow, or answers with another
+  status or another shape, the server gives 503.
+- A full caller, a free caller and a caller with the plan `none`: the
+  table of 6.4.
+- The file `/.well-known/oauth-protected-resource`.
+- A GET of `/` gives 405 with the text of 6.1. The path `/mcp` gives
+  404.
+- The `db` helper refuses a statement that starts with `WITH`.
+- A free caller gets an empty list of meetings, and not the plan text,
+  when a full account would get an empty list too (6.4).
+- The schema of the check answer passes the four example bodies of
+  6.2.
+- The usage event has the `accountId` and the plan of the caller.
+- `test/paperAccess.test.ts`, with its three rules (6.4).
+
+**Limits:**
+
 - A blocked call by the rate limit and by each budget returns the
   correct message, and is recorded with its status.
 - `/documents/`: a good link, a bad signature, an expired link, a
@@ -778,7 +1205,7 @@ Each app's `make check` must pass. Write tests for at least these.
 
 - `make check` passes in `apps/mcp` and in `apps/pipeline`.
 - The owner's `wrangler deploy` works, and an MCP client can list and
-  call the six tools at `/mcp`.
+  call the six tools at `/`, with a token.
 - The README of each app describes what was built.
 - You gave me the numbers of section 8, and I accepted them.
 
@@ -793,6 +1220,11 @@ Each app's `make check` must pass. Write tests for at least these.
 - Do not add a model that writes text. The embedding model of section
   5 is the only model.
 - Do not add sessions or other state between requests.
+- Do not answer an MCP request that has no valid token.
+- Do not guess a plan. When the check call fails, answer 503.
+- Do not read a table of the site, and do not give, make or store a
+  token on the server.
+- Do not build a deploy workflow for `apps/mcp`.
 - Do not give out direct R2 links.
 - Do not send a request to a council's site, or to any address of a
   source in the D1 `sources` table or its `source_sites` table.
@@ -830,6 +1262,33 @@ Each app's `make check` must pass. Write tests for at least these.
     and embeds a paper again only when its text changed. Agreed on 13
     December 2026.
 
+Agreed on 26 December 2026, for the sign in of AI tools:
+
+11. The site is the authorization server, and the MCP server is a
+    resource server. The sign in is built on the Worker now.
+12. The MCP server asks the site about the token of each request, with
+    the check call. A changed plan and a removed grant act at the
+    next call. When the site is down, the MCP server answers 503.
+13. Open access ends. A call with no token is refused. MCP is at `/`,
+    and the path `/mcp` is gone. There is no API key, no caller
+    without a name and no auth mode.
+14. The test MCP server reads the live database `govbase` and its
+    bucket, read-only. The accounts stay test accounts.
+15. An access token lives 1 hour. A grant, which is one press of
+    "Allow", ends 90 days after its last use.
+16. For the first deploy, `request_tool` saves in its KV namespace,
+    which gets an ID on each side.
+17. A plan that is `past_due` is a full plan. A plan that is `unpaid`
+    or `paused` is free.
+18. The plan comes from the store of the site. The site does not ask
+    Stripe at a check, so a plan that ended while a webhook was missed
+    stays full until the person opens the site.
+19. A free account gets only the papers of meetings in 2023. The `db`
+    helper holds this rule (6.4).
+20. The plan text of 6.4, and the sentence that the server
+    instructions get for a free caller.
+21. The text for an account with no plan (6.4).
+
 ## 15. Open questions
 
 1. Keyword search (5.9). The owner wants to talk about it first.
@@ -842,6 +1301,12 @@ Each app's `make check` must pass. Write tests for at least these.
 5. Which D1 database and which index the deployed server reads. Today
    the server reads `govbase`, the database that the pipeline's dev
    config writes.
+6. The limits for a free and a full account. The numbers of 6.8 and
+   the daily caps of 6.11 are written for a caller with a key and a
+   caller without a name. Those two kinds of caller are gone.
+7. The stored logs of the Worker. `wrangler.jsonc` of `apps/mcp` has
+   no `observability` setting. Does Cloudflare keep the logs of the
+   deployed server, and for how long?
 
 ## 16. Not checked for this draft
 
@@ -862,3 +1327,10 @@ Each app's `make check` must pass. Write tests for at least these.
 - The Workers limits on CPU time and memory for one call.
 - Whether MCP clients ask the user before each call of a tool that is
   not read-only.
+
+For the sign in of AI tools, only a real deploy can prove these:
+
+- Whether a call from the MCP Worker to the custom domain of the test
+  site meets the IP rule of the test site at all (6.14).
+- Which of the seven AI tools sends `resource`, and what each one
+  sends as its name and its return address. Nobody has tested this.

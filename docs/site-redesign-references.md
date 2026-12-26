@@ -26,6 +26,34 @@ To add a reference, add a part with the same sections as reference 1.
 - **OAuth:** a standard way for an app to ask a person for access to
   their account in another app. The app never sees a password.
 - **Stripe:** a company that takes payments for websites.
+- **Token:** a long random text. A program sends it to prove what it may
+  do.
+- **Authorization server:** in OAuth, the program that asks the person and
+  then gives the tokens. For Govbase it is the site.
+- **Resource server:** in OAuth, the program that holds the data and checks
+  the token of each request. For Govbase it is the MCP server.
+- **Ask:** one request of an AI tool for access, from the moment the tool
+  opens `/allow/` until the person answers.
+- **Code:** a short-lived text that the site gives to the tool after
+  "Allow". The tool swaps it for tokens.
+- **Grant:** one press of "Allow": the right of one tool to use the MCP
+  server for one account.
+- **Access token:** the token that the AI tool sends with each request to
+  the MCP server.
+- **Refresh token:** the token that the AI tool sends to the site to get a
+  new access token, with no new press of "Allow".
+- **PKCE:** a rule of OAuth. The tool makes a random secret. It sends a hash
+  of the secret when it starts, and the secret itself when it swaps the
+  code. This proves that the tool that started is the tool that finishes.
+  `S256` is the name of the hash, SHA-256.
+- **Tool file:** a JSON file about an AI tool, at a web address of the
+  company of the tool. That address is the ID of the tool. The standard
+  calls it a Client ID Metadata Document.
+- **Registration:** the other way for a tool to get an ID. The tool sends
+  its name and its return addresses to the site in a POST, and the site
+  gives it an ID.
+- **Check key:** a secret that the MCP server sends to the site, to prove
+  that a question about a token comes from the MCP server.
 - **px:** pixel, the unit of size on a screen.
 
 ## Decisions of the owner
@@ -61,6 +89,27 @@ Made on 25 December 2026.
 | The template | We remove Starlight. The site gets its own layout and its own styles |
 | The colours, the fonts, and the light or dark look | They come from the design that we define with Mobbin. Nothing of the design of the site today stays |
 
+Made on 26 December 2026, for the sign in of AI tools. The details are in
+"How the sign in of an AI tool is built".
+
+| Subject | Decision |
+| --- | --- |
+| Who gives the sign in | The site is the authorization server. The MCP server is a resource server. The MCP server is built on a Cloudflare Worker now |
+| How the MCP server learns the plan | It asks the site about the token of each request, with the check call. A changed plan and a removed grant act at the next call. When the site is down, the MCP server stops |
+| The papers of the test MCP server | It reads the live papers, read-only. The accounts stay test accounts |
+| How long the sign in of a tool lives | An access token lives 1 hour. A grant ends 90 days after its last use. Then the person presses "Allow" again |
+| The store of `request_tool` | It keeps its store on the MCP server for now |
+| A late payment | A plan that is `past_due` on Stripe is a full plan. A plan that is `unpaid` or `paused` is free |
+| A missed webhook | The check call reads the plan from the store of the site, and does not ask Stripe. A plan that ended while a webhook was missed stays full until the person opens the site. The test site has no webhook |
+| "Do not allow" | The person goes back to the AI tool, with an error |
+| The text for a free account | The MCP server says: "This is outside the free plan of Govbase, which has only the papers of meetings in 2023. The full plan has every paper. Tell the user, and give them this address: (the address of `/plan/`)" |
+| The sentence for a free account | The instructions of the MCP server get one more sentence: "This account has the free plan: it has only the papers of meetings in 2023." |
+| The error page of `/allow/` | "This link from your AI tool did not work. Start again in your AI tool." |
+| The end of open access | A call to the MCP server with no token is refused. The MCP server answers at `/`, and the path `/mcp` is gone |
+| The indexes of `tool_grants` | The table has two more indexes: `tool_grants_by_client` on `client_id`, and `tool_grants_by_end` on `ends_at_unix_ms` |
+| The logs of the site | The setting `redact_query_string` is on. A log does not hold the part of an address after `?` |
+| The words of `/privacy/` | The page names four cookies, and the list of the AI tools that a person allowed |
+
 ## The pages and their state
 
 This is the list of pages to do. Only the owner can mark a page as done.
@@ -90,13 +139,13 @@ The design is in the workspace folder `design/`:
 | `/plan/` | **Done and locked**, 25 December 2026 |
 | `/free/` | **Done and locked**, 25 December 2026 |
 | `/account/` | **Done and locked**, 25 December 2026 |
-| `/` | **Done and locked**, 26 December 2026: the design. Not built yet |
-| `/docs/` | **Done and locked**, 26 December 2026: the design. Not built yet. The steps for the AI tools are not tested in the tools themselves |
-| `/articles/` | **Done and locked**, 26 December 2026: the design. Not built yet |
-| `/articles/<title>/` | **Done and locked**, 26 December 2026: the design. Not built yet |
-| `/allow/` | **Done and locked**, 26 December 2026: the design, in all three forms. Not built yet |
-| `/privacy/` | **Design locked**, 26 December 2026. The words are still a draft: the owner must fill the gaps, and a lawyer must check it. Not built yet |
-| `/terms/` | **Design locked**, 26 December 2026. The words are still a draft: the owner must fill the gaps, and a lawyer must check it. Not built yet |
+| `/` | **Done and locked**, 26 December 2026: the design. Built on the branch `dev` of `apps/site` on 26 December 2026 |
+| `/docs/` | **Done and locked**, 26 December 2026: the design. Built on the branch `dev` of `apps/site` on 26 December 2026. The steps for the AI tools are not tested in the tools themselves |
+| `/articles/` | **Done and locked**, 26 December 2026: the design. Built on the branch `dev` of `apps/site` on 26 December 2026 |
+| `/articles/<title>/` | **Done and locked**, 26 December 2026: the design. Built on the branch `dev` of `apps/site` on 26 December 2026 |
+| `/allow/` | **Done and locked**, 26 December 2026: the design, in all three forms. Built on the branch `dev` of `apps/site` on 26 December 2026 |
+| `/privacy/` | **Design locked**, 26 December 2026. A lawyer checked the words on 26 December 2026. Two gaps are left for the owner: the name and the number of the company. Built on the branch `dev` of `apps/site` on 26 December 2026, with the two gaps |
+| `/terms/` | **Design locked**, 26 December 2026. A lawyer checked the words on 26 December 2026. Two gaps are left for the owner: the name and the number of the company. Built on the branch `dev` of `apps/site` on 26 December 2026, with the two gaps |
 
 ## Reference 1: the MCP page of Mobbin
 
@@ -453,8 +502,9 @@ are a proposal.
   address can change, and another person can get it later. Both companies
   say this.
 - A person who joined with Google and comes back with Microsoft gets a
-  second account. So the page keeps in the browser which button the person
-  used last. That button has a small yellow label on its edge, "Last used". The
+  second account. So the site keeps which button the person used last, in a
+  cookie that lasts one year. The server sets it only after a sign in that
+  worked. That button has a small yellow label on its edge, "Last used". The
   label is a part of the button, so it cannot belong to the other one. The
   idea comes from
   [Searchable](https://mobbin.com/screens/d56b974a-2a8c-4522-8c2a-7092dcabcd1a).
@@ -485,8 +535,9 @@ The owner chose the year and the prices. The other rows are a proposal.
 
 - The date of the meeting decides the year. A meeting with no date is not
   free.
-- The MCP server holds this rule, in every tool that gives a meeting or a
-  paper. The address of the server is the same for both plans.
+- The MCP server holds this rule in one place, for every tool that gives a
+  meeting or a paper: see 6.4 of `mcp-server-spec.md`. The address of the
+  server is the same for both plans.
 - A person whose payment failed for good has a plan that is `unpaid` or
   `paused` on Stripe. `/account/` still shows that plan, so that the person
   can pay. The MCP server must not open every paper for it.
@@ -718,7 +769,7 @@ has three forms:
 | Form | When | Title and button | Text below the buttons |
 | --- | --- | --- | --- |
 | A known tool on a website | The return address belongs to the company of a tool in our list | "Connect Claude to Govbase", "Allow Claude" with its icon | "After this, you go back to claude.ai. Press “Allow Claude” only if you started this in Claude." |
-| A known tool on the computer of the person | The return address is `localhost` or `127.0.0.1`, and the name is in our list | The same, with the name and the icon of that tool | "After this, you go back to Claude Code on your computer (localhost). We cannot check that it is really Claude Code, so press “Allow Claude Code” only if you started this yourself." |
+| A known tool on the computer of the person | The return address is `localhost`, `127.0.0.1` or `[::1]`, and the name is in our list | The same, with the name and the icon of that tool | "After this, you go back to Claude Code on your computer (localhost). We cannot check that it is really Claude Code, so press “Allow Claude Code” only if you started this yourself." |
 | Any other tool | All other cases, also a known name with a wrong address | "Connect an AI tool to Govbase", "Allow this tool", no icon. A yellow box says "The tool calls itself …. We do not know this tool." | "After this, you go back to (the address). Press “Allow this tool” only if you know this address and you started this yourself." |
 
 The rules of MCP say that the page must show the name of the return address,
@@ -738,11 +789,519 @@ Use that way first when we build it.
 | Grok | Not known. The design shows `grok.com` as an example | None found |
 | Microsoft Copilot | Not known. The design shows `copilotstudio.microsoft.com` as an example | None found |
 
-Nobody has tested what each tool sends. Test all seven when the sign in of
-the MCP server is built, before we write the list of addresses in the code.
+Nobody has tested what each tool sends. So the first list of addresses in
+the code holds only what a source in this table confirms. A tool that is not
+in the list gets the form "Any other tool". Test all seven when the sign in
+of the MCP server is built, and add to the list after each test.
 
 In the design, each tool has a page of its own, such as `/allow/chatgpt/`
 and `/allow/unknown/`, only so that the owner can look at them.
+
+### How the sign in of an AI tool is built
+
+The owner said yes to this design on 26 December 2026. It is built in
+`apps/site` first, on the branch `dev`, and then in `apps/mcp`. This part
+holds all that the site needs. The part of the MCP server is in section 6 of
+`mcp-server-spec.md`.
+
+#### Who does what
+
+- **The site is the authorization server.** It has the accounts, the sign in,
+  the plans and Stripe. It asks the person on `/allow/`, and it gives the
+  tokens. Its name in OAuth, the issuer, is its own address with no last
+  slash: `https://govbase.co.uk`, and `https://dev.govbase.co.uk` on the test
+  site.
+- **The MCP server is a resource server.** It gives no token and shows no
+  page. It asks the site about the token of each request: see "The check
+  call" below.
+- **The store** is the account database of the site, the D1 binding
+  `ACCOUNTS`. It holds the tools, the asks, the grants and the tokens. It
+  holds only a hash of each token and each code. A deleted account takes its
+  asks, grants and tokens with it.
+- The code is our own, on D1, with the patterns that the site has:
+  `buildToken.ts`, `hashToken.ts`, `saveSignIn.ts`, and the PKCE of
+  `startSignIn.ts`. Do not add an OAuth library, a KV store or an outside
+  sign in service.
+- The site supports both ways for a tool to name itself, the tool file and
+  the registration. See "Words used in this file".
+
+#### The tokens and how long they live
+
+Each token, code and ask ID is 32 random bytes as base64url text, from
+`buildToken()`. That is 43 characters. The store holds only `hashToken()` of
+a token or a code. The ID of a tool in `tool_clients` and the ID of a grant
+in `tool_grants` are not secret. Each one is a UUID, a random ID of 36
+characters, from `crypto.randomUUID()`.
+
+| Thing | Life |
+| --- | --- |
+| Ask | 30 minutes, so that a new person can finish the join flow |
+| Code | 2 minutes. It works once |
+| Access token | 1 hour |
+| Refresh token | It changes on each use. The one before the newest stays valid until the newest is used, so that a tool that lost an answer can try again |
+| Grant | It ends 90 days after its last refresh |
+
+Access is taken away in these ways:
+
+- **A tool:** `POST /oauth/revoke`.
+- **We:** `DELETE FROM tool_grants WHERE account_id = ?`, or
+  `WHERE client_id = ?` for a bad tool.
+- **A deleted account:** `ON DELETE CASCADE` removes its asks, grants and
+  tokens.
+- **A person:** not in this work. See "Later, not in the first version".
+
+#### The addresses on the site
+
+Each one has `prerender = false`.
+
+| Path | Method | In | Out |
+| --- | --- | --- | --- |
+| `/.well-known/oauth-authorization-server` | GET | Nothing | The JSON file below |
+| `/oauth/register` | POST, JSON | `client_name` (1 to 100 characters) and `redirect_uris` (1 to 5 addresses, each up to 500 characters). Other fields are ignored | 201 with `client_id`, `client_name`, `redirect_uris`, `token_endpoint_auth_method: "none"`, `grant_types` and `response_types`. Or 400 with `invalid_redirect_uri` or `invalid_client_metadata`. Or 503 with `temporarily_unavailable` when `tool_clients` is full |
+| `/allow/` | GET, with the OAuth values | `response_type=code`, `client_id`, `redirect_uri`, `code_challenge`, `code_challenge_method=S256`, `state`, `scope`, `resource` | The site checks them, saves one row in `tool_asks`, and answers 303 to `/allow/?ask=<id>`. So the address bar holds only one random ID |
+| `/allow/` | GET, with `ask` | The ID of the ask | The page. Or 303 into the join flow, with the ID kept in a cookie |
+| `/allow/` | POST, form | `ask`, and `answer`: `allow`, `deny` or `switch` | 303 to the return address with `code`, `state` and `iss`. Or with `error=access_denied`, `state` and `iss`. `switch` signs the person out and goes to `/join/` |
+| `/oauth/token` | POST, form | `grant_type=authorization_code`, `code`, `code_verifier`, `client_id`, `redirect_uri`, `resource`. Or `grant_type=refresh_token`, `refresh_token`, `client_id` | 200 with `{access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope: "papers"}` and the header `Cache-Control: no-store`. Or 400 with `invalid_client`, `invalid_grant`, `invalid_request`, `invalid_target` or `unsupported_grant_type` |
+| `/oauth/revoke` | POST, form | `token` | Always 200. It deletes the grant of that token |
+| `/oauth/check` | POST, JSON | See "The check call". Only the MCP server calls it | See "The check call" |
+
+The file `/.well-known/oauth-authorization-server`, with `<site>` for the
+address of the site:
+
+```json
+{
+  "issuer": "<site>",
+  "authorization_endpoint": "<site>/allow/",
+  "token_endpoint": "<site>/oauth/token",
+  "registration_endpoint": "<site>/oauth/register",
+  "revocation_endpoint": "<site>/oauth/revoke",
+  "response_types_supported": ["code"],
+  "grant_types_supported": ["authorization_code", "refresh_token"],
+  "code_challenge_methods_supported": ["S256"],
+  "token_endpoint_auth_methods_supported": ["none"],
+  "scopes_supported": ["papers"],
+  "client_id_metadata_document_supported": true,
+  "authorization_response_iss_parameter_supported": true
+}
+```
+
+- The route file is `src/pages/.well-known/oauth-authorization-server.ts`.
+- `security.checkOrigin` of Astro stays on. It lets a form POST through
+  when the request has no `Origin` header and no `Sec-Fetch-Site` header. A
+  server and a command line tool send neither. So `/oauth/token` and
+  `/oauth/revoke` are normal Astro routes. A token POST from a script in a
+  browser on another site is refused.
+- `iss` is the issuer. The site sends it with every redirect to a tool.
+- `/oauth/token` answers `invalid_client` when the site does not know the
+  tool: the `client_id` is not the address of a tool file, and it has no row
+  in `tool_clients`. This tells the tool to register again.
+
+#### The rules of the first request
+
+This is the GET of `/allow/` with the OAuth values. Check them in this order.
+
+1. `client_id` is an ID from `tool_clients`, or an `https` address with a
+   path. For such an address, the site fetches the tool file: see "The
+   security points" for the limits.
+2. `redirect_uri` must be exactly equal to one address that the tool gave: a
+   row in `tool_client_redirects`, or an address in the tool file. There is
+   one exception. For `http://localhost`, `http://127.0.0.1` and
+   `http://[::1]` the port is ignored, because Claude Code and Codex pick a
+   new port each time.
+3. When rule 1 or rule 2 fails, the site shows the error page, with status
+   400. It never redirects. From here on, a failure is a 303 to the return
+   address, with `error`, `state` and `iss`.
+4. `response_type` must be `code`. Another value gives
+   `unsupported_response_type`. `code_challenge` must be there, with 43
+   base64url characters, and `code_challenge_method` must be `S256`. A missing
+   `response_type`, a bad or missing challenge, or another method gives
+   `invalid_request`.
+5. `resource`: when it is there, it must be equal to the setting
+   `MCP_ADDRESS` of the site. One last slash is ignored. If not, the error is
+   `invalid_target`. When it is not there, the site uses `MCP_ADDRESS`. Older
+   tools do not send it, and the site gives tokens for one resource only.
+6. `scope` is ignored. Every grant gets `papers`. `state` has at most 1,000
+   characters, and goes back unchanged. A longer `state` gives
+   `invalid_request`.
+
+#### The flow of `/allow/`
+
+**`/allow/?ask=<id>`, a GET:**
+
+- When the ask is unknown or ended, the site shows the error page.
+- When nobody is signed in, or `chooseNextPath(account)` is not
+  `ACCOUNT_PATH`: the site sets the cookie `__Host-govbase-ask`, then answers
+  303 to `chooseNextPath(account)`. The cookie holds only the ID, for 30
+  minutes, with the same `COOKIE_RULES` as the other cookies in
+  `pageCookies.ts`.
+- If not, the site shows the page, in one of its three forms.
+- The page is shown every time. There is no "remember this tool".
+
+**The way back from the join flow.** One hook brings the person back. It is
+in `account.astro`, on a GET, after `chooseRedirect(ACCOUNT_PATH, account)`
+passes: take the cookie. When it holds an ID of the right shape, answer 303
+to `/allow/?ask=<id>`.
+
+- This covers the return from Google or Microsoft, and the return from
+  Stripe. `chooseNextPath.ts` stays the one place that knows the order of
+  the join flow.
+- There is no "return to" value. The site goes only to its own
+  `/allow/?ask=<id>`.
+- A person who comes back from Stripe this way does not see the line "Your
+  full plan has started." until they open `/account/` again.
+
+**The POST of the page.** The form posts to its own page. The POST reads the
+ask and the account again from the store.
+
+- `allow`: one statement, so that it works once:
+  `UPDATE tool_asks SET account_id = ?, code_hash = ?, code_ends_at_unix_ms = ? WHERE id = ? AND code_hash IS NULL AND ends_at_unix_ms > ?`.
+  Then 303 to the return address with `code`, `state` and `iss`.
+- `deny`, the button "Do not allow": 303 to the return address with
+  `error=access_denied`, `state` and `iss`. The person goes back to the tool.
+- `switch`, "Use another account": the site signs the person out, keeps the
+  ask cookie and goes to `/join/`. In the design it is a link to `/join/`,
+  but `chooseRedirect.ts` sends a signed-in person away from `/join/`. So it
+  is a small form that looks like the link.
+
+**The error page.** A bad or ended ask, and a failure of rule 1 or 2 of the
+first request, show one page with these words: "This link from your AI tool
+did not work. Start again in your AI tool." It has the look of the failure
+page in `sign-in/[company].astro`, and status 400.
+
+#### Which form the page shows
+
+The three forms and their words are in the table of "The sign in of an AI
+tool". The page shows, from the locked design in `design/site/allow/`: the
+title, "You are signed in as (email)" with "Use another account", the lines
+with ticks and crosses, the two buttons, and the text below with the host in
+bold.
+
+- **The name** comes from the tool: `client_name` of its registration or of
+  its tool file. It is saved in `tool_asks.client_name`. Astro escapes it.
+  Never pass it to `set:html`.
+- **The return address** is `tool_asks.redirect_address`, which passed rule 2
+  of the first request.
+- **The form** is chosen by one pure function, `src/lib/chooseAllowForm.ts`,
+  with a data file, `src/lib/toolReturns.ts`:
+
+```
+chooseAllowForm({ clientId, clientName, redirectAddress })
+  -> { form: "website", tool, host }     the host of the return address is in toolReturns for that tool
+  -> { form: "computer", tool }          the host is localhost, 127.0.0.1 or [::1], and the name matches a tool
+  -> { form: "other", shownName, host }  every other case, also a known name with a wrong address
+```
+
+- `toolReturns.ts` gives, for each `value` of `AI_TOOLS` in `questions.ts`,
+  its `hosts` for the website form and its `names` for the computer form.
+- The first version holds only what a source confirms:
+
+  - `claude`: the hosts `claude.ai` and `claude.com`.
+  - `chatgpt`: the host `chatgpt.com`.
+  - `claude-code`, `codex` and `gemini`: names only.
+  - `grok` and `copilot`: empty.
+
+- A tool that is not in the list gets the form "Any other tool", with the
+  yellow box. That is always safe. The list grows after each test with a
+  real tool.
+- A name matches when, in lower case, it is equal to a listed name, or it
+  starts with a listed name and a space or a bracket follows. So "Claude Code
+  (govbase)" matches. The name gives no trust: the page still says "We cannot
+  check that it is really Claude Code".
+- For a tool with a tool file, the host of its `client_id` proves who
+  published the file. The website form also asks that this host is in
+  `hosts`. A registered tool has no such proof, so only its return address
+  counts.
+
+#### The tables
+
+One new migration in `apps/site/migrations/`: `0004_add_tool_sign_in.sql`,
+for the database `ACCOUNTS`. Never change `0001` to `0003`. Each column has a
+singular name, and the test in `test/readAccount.test.ts` checks this.
+
+```sql
+CREATE TABLE tool_clients (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at_unix_ms INTEGER NOT NULL,
+  used_at_unix_ms INTEGER
+);
+
+CREATE TABLE tool_client_redirects (
+  client_id TEXT NOT NULL REFERENCES tool_clients (id) ON DELETE CASCADE,
+  address TEXT NOT NULL,
+  PRIMARY KEY (client_id, address)
+);
+
+CREATE TABLE tool_asks (
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  client_name TEXT NOT NULL,
+  redirect_address TEXT NOT NULL,
+  state TEXT,
+  challenge TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  created_at_unix_ms INTEGER NOT NULL,
+  ends_at_unix_ms INTEGER NOT NULL,
+  account_id TEXT REFERENCES accounts (id) ON DELETE CASCADE,
+  code_hash TEXT UNIQUE,
+  code_ends_at_unix_ms INTEGER,
+  grant_id TEXT
+);
+CREATE INDEX tool_asks_by_end ON tool_asks (ends_at_unix_ms);
+
+CREATE TABLE tool_grants (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL,
+  client_name TEXT NOT NULL,
+  redirect_address TEXT NOT NULL,
+  resource TEXT NOT NULL,
+  refresh_hash TEXT NOT NULL UNIQUE,
+  past_refresh_hash TEXT UNIQUE,
+  created_at_unix_ms INTEGER NOT NULL,
+  refreshed_at_unix_ms INTEGER NOT NULL,
+  ends_at_unix_ms INTEGER NOT NULL
+);
+CREATE INDEX tool_grants_by_account ON tool_grants (account_id);
+CREATE INDEX tool_grants_by_client ON tool_grants (client_id);
+CREATE INDEX tool_grants_by_end ON tool_grants (ends_at_unix_ms);
+
+CREATE TABLE tool_tokens (
+  token_hash TEXT PRIMARY KEY,
+  grant_id TEXT NOT NULL REFERENCES tool_grants (id) ON DELETE CASCADE,
+  ends_at_unix_ms INTEGER NOT NULL
+);
+CREATE INDEX tool_tokens_by_grant ON tool_tokens (grant_id);
+CREATE INDEX tool_tokens_by_end ON tool_tokens (ends_at_unix_ms);
+```
+
+- `tool_clients` holds only the tools that registered themselves. A tool
+  with a tool file has no row: its `client_id` is its web address.
+- `tool_asks.id` is the ID in the address of `/allow/`.
+- `/oauth/token` takes the code with one statement too:
+  `UPDATE tool_asks SET grant_id = ? WHERE code_hash = ? AND grant_id IS NULL AND code_ends_at_unix_ms > ? RETURNING …`.
+  Then it checks `client_id`, `redirect_address` and `resource`, and that
+  `hashToken(code_verifier)` is equal to `challenge`. `hashToken` is SHA-256
+  as base64url with no padding, which is exactly the rule of `S256`.
+- When that statement takes no row, the answer is `invalid_grant`. The site
+  then deletes the grant that this code made, and the ask that holds this
+  code. This is so for a code that comes a second time, and for a code that
+  ended.
+- `tool_grants` has three indexes. `tool_grants_by_account` is for the
+  delete of the grants of one account. `tool_grants_by_client` is for the
+  delete of the grants of one tool, and for the clean up of `tool_clients`.
+  `tool_grants_by_end` is for the delete of the ended grants.
+- Clean up as `saveSignIn.ts` does. Each write also deletes the ended asks,
+  the ended tokens, the ended grants, and the rows of `tool_clients` that
+  are older than 90 days and have no grant.
+
+#### The security points
+
+| Point | Rule |
+| --- | --- |
+| Return address | Exactly equal to an address that the tool gave, before any redirect. Only `https`, or `http` on `localhost`, `127.0.0.1` and `[::1]`. No `#` part and no user name in it. The port is ignored only for those three hosts |
+| PKCE | `S256` only. No challenge is an error. The site checks the secret at `/oauth/token` |
+| `state` | It goes back unchanged, also with an error. `iss` goes with every redirect |
+| Audience | `resource` is saved on the ask and on the grant. The site compares it at `/oauth/token` and at each `/oauth/check` |
+| `localhost` | The port is ignored. The page uses the form with the stronger warning. The name gives no trust |
+| Open redirect after `/join/` | The cookie holds one ID of a fixed shape, 43 base64url characters. The site goes only to its own `/allow/?ask=<id>`. The address of the tool comes only from the checked row |
+| A forged "Allow" from another site | The form posts to its own page. `security.checkOrigin` stays on. The sign in cookie is `SameSite=Lax`, so a POST from another site does not carry it. `openPage.ts` sets `X-Frame-Options: DENY` |
+| A link that a bad person sends | The person sees who asks and where they go back to. The code goes to the return address in the browser of that person, never to the sender of the link. So the site makes the code and redirects by itself, with no extra step through the MCP server |
+| The fetch of a tool file | Only `https`, a host name and not an IP address, a path, no port. At most 5 KB and 3 seconds. No redirect is followed. The file must be JSON, and its `client_id` must be equal to its address. Add the flag `global_fetch_strictly_public` to `wrangler.jsonc` of the site. The tests use a fake `fetch`, never a real address |
+| Too many registrations | Size limits on each field. A stop at 10,000 rows in `tool_clients`: when the table is full, `/oauth/register` answers 503 with `temporarily_unavailable`. Rows that are not used go after 90 days. The owner adds one rate rule in Cloudflare on `/oauth/register` |
+| `/oauth/token` | A code and a token are 256 random bits, so a guess is no risk. `Cache-Control: no-store` |
+| Public tools | Only `token_endpoint_auth_method: "none"`. A `client_secret` that a tool sends is ignored |
+| The check key | In no file. Different on the test side and the live side. Compared in constant time |
+| What is logged | The outcome and the `client_id`. Never a token, a code, a `state`, a PKCE secret, an email address, or the body of `/oauth/check`. The setting `observability.redact_query_string` is on in `wrangler.jsonc` of the site, so a log of Cloudflare does not hold the part of an address after `?`. The first request of `/allow/` has the `state` and the challenge in that part |
+
+#### The test site and the live site
+
+- There are two site Workers and two account databases, as today. A test
+  token exists only in `govbase-accounts-dev`, so the live site does not know
+  it.
+- The site needs the address of the MCP server for each side. Add
+  `MCP_ADDRESS` to `vars` in both places of `apps/site/wrangler.jsonc`:
+  `https://mcp.govbase.co.uk` for the live site and
+  `https://mcp-dev.govbase.co.uk` for the test site.
+- `TOOL_CHECK_KEY` is a secret. Add it to `src/worker.d.ts`.
+- `/docs/` is a fixed file. It shows the live address of the MCP server on
+  the test site too. The owner tests with the test address by hand.
+- **The IP rule of the test site.** An AI tool such as ChatGPT calls
+  `/oauth/token` from its own servers, and the MCP Worker calls
+  `/oauth/check`. So the owner adds an exception to the rule for these paths
+  only: `/.well-known/oauth-authorization-server` and `/oauth/*`. `/allow/`
+  stays closed to everyone but the owner. Without a press of "Allow" by the
+  owner, these paths give nothing.
+
+#### The check call
+
+The MCP server asks the site about the token of each MCP request.
+This call is the only thing that `apps/site` and `apps/mcp` share. The
+MCP app never reads a table of the site. This part reads the same in
+`docs/mcp-server-spec.md` and in `docs/site-redesign-references.md`.
+A change to it is one change in both files and in both apps.
+
+Three names are used here:
+
+- `SITE_ADDRESS`: the address of the site, with no last slash. Live:
+  `https://govbase.co.uk`. Test: `https://dev.govbase.co.uk`.
+- `MCP_ADDRESS`: the address of the MCP server, with no last slash.
+  Live: `https://mcp.govbase.co.uk`. Test:
+  `https://mcp-dev.govbase.co.uk`.
+- `TOOL_CHECK_KEY`: the check key. It is a secret in both apps. It is
+  in no file. The test side and the live side have different keys.
+
+**The request**
+
+```
+POST <SITE_ADDRESS>/oauth/check
+Authorization: Bearer <TOOL_CHECK_KEY>
+Content-Type: application/json
+
+{"token": "<the access token of the tool>", "resource": "<MCP_ADDRESS>"}
+```
+
+**The answers**
+
+| Case | Status | Body |
+| --- | --- | --- |
+| The key is missing or wrong | 401 | `{"error":"invalid_key"}` |
+| The body does not have this shape | 400 | `{"error":"invalid_request"}` |
+| The token is unknown, it ended, it is for another resource, or its account is gone | 200 | `{"active": false}` |
+| The token is valid | 200 | `{"active": true, "account_id": "<text>", "plan": "full" \| "free" \| "none", "client_id": "<text>", "scope": "papers", "ends_at_unix_s": <whole number>}` |
+
+- `account_id` is the `id` of the row in `accounts` on the site. It is
+  a random ID, not an email address.
+- `client_id` is the ID of the AI tool.
+- `ends_at_unix_s` is the time when the access token ends, in seconds
+  since 1970.
+
+**The plan.** Only the site decides the plan. It reads the plan from
+its own store at each check. It does not ask Stripe at a check.
+Nothing about the plan is in the token.
+
+- `full`: the account has a row in `plans` with the `status`
+  `active`, `trialing` or `past_due`. `past_due` means that a payment
+  failed and Stripe still tries.
+- `free`: the account is not full, and `free_ordered_at_unix_ms` is
+  set or the account has any row in `plans`. So an ended plan, an
+  `unpaid` plan and a `paused` plan are free.
+- `none`: the account has no order at all.
+
+**What the site does**
+
+- It compares the key in constant time: it hashes both keys, then
+  compares the hashes.
+- Each grant holds the `resource` that it was made for. The site
+  compares it with the `resource` of the request. When they differ,
+  the answer is `{"active": false}`.
+- A changed plan, a removed grant and a deleted account act at the
+  next check, with no delay.
+
+**What the MCP server does**
+
+- It sends its own `MCP_ADDRESS` as `resource`. It never sends an
+  address from the request of the tool.
+- It makes one check for each MCP request. It keeps no answer for a
+  later request.
+- When the answer is `{"active": false}`, it answers the tool with
+  401.
+- It waits at most 3 seconds. A site that cannot be reached, a
+  timeout, any status other than 200, or a body with another shape
+  means "cannot check". Then it answers the tool with 503. It never
+  falls back to free or to full.
+- It sends the token to no other place, and it logs the token
+  nowhere.
+
+**Two more fixed values.** The file
+`/.well-known/oauth-protected-resource` of the MCP server names
+`authorization_servers: [SITE_ADDRESS]`. The file
+`/.well-known/oauth-authorization-server` of the site has an `issuer`
+with that same text, with no last slash.
+
+**The shape in the code.** Each app holds the answer as a zod schema.
+Each app tests its schema with these four example bodies. The values
+in the last one are examples.
+
+```
+{"error":"invalid_key"}
+{"error":"invalid_request"}
+{"active":false}
+{"active":true,"account_id":"5f0c2b7e-8a41-4d1c-9b6e-2f3a7c1d9e04","plan":"free","client_id":"https://tool.example/client.json","scope":"papers","ends_at_unix_s":1798246800}
+```
+
+The site decides the plan in a new file, `readToolPlan.ts`, beside
+`readAccount.ts`.
+
+#### The order of work
+
+| Step | What the coder builds | Proved by |
+| --- | --- | --- |
+| S1 | The migration `0004`. Pure files with tests: `chooseAllowForm.ts`, `toolReturns.ts`, `readToolPlan.ts`, `checkReturnAddress.ts`, `readToolFile.ts` (the fetch of a tool file, with a fake `fetch`), `saveToolAsk.ts`, `answerToolAsk.ts`, `swapToolCode.ts`, `refreshToolGrant.ts`, `checkToolToken.ts`. `MCP_ADDRESS` in `vars`, and `TOOL_CHECK_KEY` in `src/worker.d.ts` | `bun test`, with `openLocalStore()` |
+| S2 | The routes: `.well-known/oauth-authorization-server.ts`, `oauth/register.ts`, `oauth/token.ts`, `oauth/revoke.ts`, `oauth/check.ts`. The page `allow.astro` with its three forms and the error page. The ask cookie in `pageCookies.ts`. The hook in `account.astro`. `ALLOW_PATH` in `routePaths.ts`. The styles from `design/site/allow/` | A new `test/builtAllowFlow.check.ts`. With `tools/pretendSignIn.ts`, it runs the whole flow as a pretend tool: register, `/allow/`, the way through the join flow, Allow, token, refresh, check, revoke, and each refusal of "The security points" |
+| S3 | `AGENTS.md` and `README.md` of the site: the new pages, the new secret, and the check call | `make check` and `bun run test:pages`, also with `CLOUDFLARE_ENV=dev` |
+
+No step stops a thing that works today. The pages are new.
+
+The tests alone can prove every rule of "The rules of the first request",
+"The check call" and "The security points", and the three forms of the page.
+The schema of the check answer is tested with the four example bodies.
+
+**The coder must check these:**
+
+- That Astro serves a route in a folder named `.well-known`. Prove it in the
+  first test of the built pages. That it also works on Cloudflare needs the
+  real deploy.
+- That the exception to the IP rule works, and whether a call from the MCP
+  Worker to the site meets the IP rule at all. This needs the real deploy.
+- Which of the seven tools use a tool file, a registration or a client
+  secret, what name and return address each one sends, and if it sends
+  `resource`. Nobody has tested this. The owner tests it with the real tools
+  (item 7.4 of `site-production-todo.md`), first with Claude Code and Claude,
+  which have written sources. Then fill `toolReturns.ts`.
+
+#### The steps of the owner
+
+Do the test side first, then the same on the live side. The item numbers are
+those of `site-production-todo.md`.
+
+1. **Items 3.1 to 3.3 first.** Without the sign in with Google and Microsoft
+   on the test site, nobody can press "Allow".
+2. **The check key.** Make one random value for each side with
+   `openssl rand -base64 32`. Put the same value in both apps:
+
+   ```
+   cd ~/govbase/apps/site && bunx wrangler secret put TOOL_CHECK_KEY --env dev
+   cd ~/govbase/apps/mcp  && bunx wrangler secret put TOOL_CHECK_KEY --env dev
+   ```
+
+   Live: the same two commands without `--env dev`, with another value.
+3. **The IP rule of the test site.** Add the exception for
+   `/.well-known/oauth-authorization-server` and `/oauth/*`. Never write the
+   IP address in a file.
+4. **A rate rule in Cloudflare** on `/oauth/register`, on both sides. For
+   example, 10 requests in 1 minute from one IP address.
+5. **Deploy the MCP Worker.** Agents never run `wrangler deploy`. Check first
+   that nothing else uses the names `mcp-dev.govbase.co.uk` and
+   `mcp.govbase.co.uk`. Test: `bunx wrangler deploy --env dev`. Live:
+   `bunx wrangler deploy`.
+6. **Push the site** to `dev`, and later to `main`. The deploy runs the
+   migration `0004` by itself.
+7. **Live only.** Item 6.1, the live account database, must be done before
+   the live site can deploy. Item 6.8, the spend limit, matters more now,
+   because each MCP call also runs the site Worker once.
+
+#### Not in this work
+
+- The list on `/account/` of the AI tools that a person allowed: see "Later,
+  not in the first version". The table `tool_grants` already holds
+  `client_name`, `redirect_address` and `refreshed_at_unix_ms` for it.
+- The work on personal data (item 4.7). It must delete the row in
+  `accounts`, which also removes the rows in `tool_asks`, `tool_grants` and
+  `tool_tokens`, and the saved tool requests of that `account_id` in the
+  store of the MCP server.
+- A token request from a script in a browser, a client secret, a scope other
+  than `papers`, and "remember this tool".
 
 ### The five questions
 
@@ -881,6 +1440,10 @@ each needs a part that we do not have yet.
   reasonable time before", as the law does.
 - "Who else gets it" names the kinds of company, not the companies, so a change
   of supplier does not change the page.
+- `/privacy/` names four cookies: one for the sign in, one that keeps the sign
+  in safe, one for the button that the person used last, and one for the AI
+  tool that asked to connect. It also says that we keep a list of the AI tools
+  that a person allowed.
 
 These are choices in the draft. The owner has not agreed to them yet:
 
@@ -974,9 +1537,9 @@ question 4 come from the same list as everywhere else.
 - Collect the papers of 2023, then count them in the live database. The
   pipeline can do this today: `tools/vps/runPeriod.sh` in `apps/pipeline`
   collects the meetings of past dates.
-- Decide when the introductory offer ends. After that day, a new person pays
+- The introductory offer ends on 1 July 2027. From that day, a new person pays
   £59 a month for yearly, and `/plan/` shows no offer.
-- Decide if the price includes VAT.
+- The price includes VAT.
 - Finish the privacy page and the terms page: see "The privacy and terms
   pages". Fill the gaps, get a lawyer to check both, and build what they
   promise. The page of Stripe links to the terms.
@@ -1014,13 +1577,6 @@ Change each one in the same piece of work as the page that needs it.
 
 The README and the tests of the site name some of these rules too.
 Change them in the same piece of work.
-
-`docs/mcp-server-spec.md` must change too. Its section 6 has API keys and
-callers without a name. With OAuth, each caller is an account. The spec
-must say how the server follows the
-[authorization part of the MCP standard](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/authorization),
-how it learns which plan an account has, and how each tool keeps a free
-account to 2023.
 
 An email address is personal data, and so are the answers that we keep
 with it. So the join page and the questions must link to a short privacy
