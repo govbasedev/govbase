@@ -2,8 +2,9 @@
 
 A small "meta-repo". `apps/` holds each govbase app side by
 side, and each app is its own git repository. `docs/` holds the
-shared design documents. This repository tracks the glue and the docs,
-and never an app.
+shared design documents, and `design/` holds the agreed design of the
+site as web pages. This repository tracks the glue, the docs and the
+design, and never an app.
 
 ```
 git clone <this repo> govbase

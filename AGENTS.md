@@ -1,9 +1,9 @@
 # govbase workspace
 
-This folder is a workspace, not one project. It has two top-level
+This folder is a workspace, not one project. It has three top-level
 folders. `apps/` holds independent app repositories side by
 side so an agent can work across them. `docs/` holds the shared design
-documents.
+documents. `design/` holds the agreed design of the site as web pages.
 
 | Folder                          | GitHub repository        | Language                          |
 | ------------------------------- | ------------------------ | --------------------------------- |
@@ -19,8 +19,8 @@ documents.
 
 Each app folder is its own git repository. The workspace repository
 ignores them. The workspace tracks this file, `README.md`, `Makefile`,
-`.gitignore`, `.claude/`, `docs/`, and `tools/`, which holds the
-workspace's own commit hook and its test.
+`.gitignore`, `.claude/`, `design/`, `docs/`, and `tools/`, which holds
+the workspace's own commit hook and its test.
 
 There is no `CLAUDE.md` anywhere in this workspace. Claude Code reads
 `AGENTS.md` only when no `CLAUDE.md` or `CLAUDE.local.md` exists in the
